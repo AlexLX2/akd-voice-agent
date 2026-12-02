@@ -47,7 +47,7 @@
 | `record_outcome` | итог в Odoo: заметка, при обещании оплаты — задача на дату |
 | `request_callback` | задача «перезвонить» менеджеру партнёра |
 
-Настройка агента: [elevenlabs/AGENT.md](elevenlabs/AGENT.md), описания инструментов:
+Агент создаётся скриптом `elevenlabs/setup_agent.py` (подробно: [elevenlabs/AGENT.md](elevenlabs/AGENT.md)); описания инструментов:
 [elevenlabs/agent-tools.json](elevenlabs/agent-tools.json).
 
 ## Что нужно

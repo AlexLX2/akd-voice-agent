@@ -1,5 +1,21 @@
 # Агент ElevenLabs: настройка
 
+## Одной командой (рекомендуется)
+
+```bash
+python3 elevenlabs/setup_agent.py --print   # посмотреть, что будет отправлено
+python3 elevenlabs/setup_agent.py           # создать агента (или обновить ELEVENLABS_AGENT_ID)
+```
+
+Скрипт берёт ключ из `.env`, создаёт 4 клиентских инструмента из `agent-tools.json`,
+промпт из `prompt.md` и настраивает агента целиком: голос `AGENT_VOICE_ID`
+(по умолчанию `6gs4Nc3jAINHpczl2vtf`), модель `eleven_flash_v2_5`, PCM 8000 Hz в обе стороны,
+RO + RU/EN с автоопределением языка, `end_call`, переменные, закрытый доступ.
+Новый агент печатает свой ID — его в `.env` как `ELEVENLABS_AGENT_ID`. Повторный запуск
+обновляет того же агента: правьте `prompt.md` и запускайте снова.
+
+Ниже — то же самое для ручной настройки в кабинете.
+
 Сервис подключается к агенту по `ELEVENLABS_AGENT_ID` через подписанный URL
 (ключ `ELEVENLABS_API_KEY`), поэтому агент может быть приватным: включите
 **Security → Enable authentication**.
