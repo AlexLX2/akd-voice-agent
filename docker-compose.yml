@@ -1,0 +1,25 @@
+# Two containers on the host network: SIP/RTP need real addresses and many UDP ports,
+# and Asterisk reaches the voice service on 127.0.0.1.
+services:
+  voice:
+    build: ./service
+    image: akdev/akd-voice:latest
+    network_mode: host
+    env_file: .env
+    restart: unless-stopped
+
+  asterisk:
+    build: ./asterisk
+    image: akdev/akd-voice-asterisk:22
+    network_mode: host
+    env_file: .env
+    environment:
+      VOICE_HOST: 127.0.0.1
+    depends_on:
+      - voice
+    volumes:
+      - asterisk-logs:/var/log/asterisk
+    restart: unless-stopped
+
+volumes:
+  asterisk-logs:

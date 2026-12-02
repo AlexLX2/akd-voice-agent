@@ -1,0 +1,52 @@
+{
+  "_comment": "Client tools of the agent (ElevenLabs: Agent > Tools > Add tool > Client). Names must match exactly. Tick 'Wait for response' for all of them. Also enable the system tool end_call.",
+  "tools": [
+    {
+      "type": "client",
+      "name": "get_customer",
+      "description": "Who is on the line: name, language, salesperson, direction of the call and why we call. Use at the start if the dynamic variables are empty.",
+      "parameters": {"type": "object", "properties": {}, "required": []},
+      "expects_response": true
+    },
+    {
+      "type": "client",
+      "name": "get_open_invoices",
+      "description": "Unpaid invoices of the customer from the CRM: number, due date, overdue flag, amount left to pay, currency. Use before talking about debts; never invent amounts.",
+      "parameters": {"type": "object", "properties": {}, "required": []},
+      "expects_response": true
+    },
+    {
+      "type": "client",
+      "name": "record_outcome",
+      "description": "Save the result of the conversation in the CRM. Call once, before ending the call.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": ["promised_payment", "already_paid", "dispute", "callback_requested", "wrong_number", "resolved", "other"],
+            "description": "What came out of the call."
+          },
+          "summary": {"type": "string", "description": "One or two sentences: what the customer said and agreed to."},
+          "promise_date": {"type": "string", "description": "Date the customer promised to pay, YYYY-MM-DD. Only with promised_payment."}
+        },
+        "required": ["outcome", "summary"]
+      },
+      "expects_response": true
+    },
+    {
+      "type": "client",
+      "name": "request_callback",
+      "description": "The customer wants a person (manager, special price, complaint, anything you cannot settle). Creates a call-back task for the salesperson.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "reason": {"type": "string", "description": "What the customer needs."},
+          "preferred_time": {"type": "string", "description": "When it suits the customer, in their words."}
+        },
+        "required": ["reason"]
+      },
+      "expects_response": true
+    }
+  ]
+}

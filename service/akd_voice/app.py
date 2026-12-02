@@ -1,0 +1,119 @@
+"""Service process: AudioSocket server for Asterisk and a small HTTP API.
+
+HTTP (bound to localhost by default):
+- POST /calls/{uuid}  caller, name, exten   (Asterisk dialplan, CURL, before AudioSocket)
+- GET  /health        {"ok": true, "active_calls": n}
+"""
+import asyncio
+import logging
+import time
+
+import aiohttp
+from aiohttp import web
+
+from . import audiosocket as asock
+from .call import CallSession
+from .odoo import Odoo
+
+_logger = logging.getLogger(__name__)
+
+
+class Registry:
+    """Call metadata sent by the dialplan, waited for by the AudioSocket connection."""
+
+    def __init__(self, ttl=120):
+        self.ttl = ttl
+        self._data = {}
+        self._events = {}
+
+    def put(self, uuid, data):
+        self._purge()
+        self._data[uuid] = (time.monotonic(), data)
+        self._events.setdefault(uuid, asyncio.Event()).set()
+
+    async def wait(self, uuid, timeout):
+        if uuid not in self._data:
+            event = self._events.setdefault(uuid, asyncio.Event())
+            try:
+                await asyncio.wait_for(event.wait(), timeout)
+            except asyncio.TimeoutError:
+                pass
+        self._events.pop(uuid, None)
+        entry = self._data.pop(uuid, None)
+        return entry[1] if entry else None
+
+    def _purge(self):
+        limit = time.monotonic() - self.ttl
+        for uuid in [u for u, (at, _d) in self._data.items() if at < limit]:
+            self._data.pop(uuid, None)
+            self._events.pop(uuid, None)
+
+
+class App:
+    def __init__(self, settings):
+        self.settings = settings
+        self.registry = Registry()
+        self.http = None
+        self.odoo = None
+        self.active = 0
+        self._slots = asyncio.Semaphore(settings.max_calls)
+        self._servers = []
+
+    async def start(self):
+        self.http = aiohttp.ClientSession()
+        if self.settings.odoo_enabled:
+            self.odoo = Odoo(self.http, self.settings)
+        else:
+            _logger.warning("ODOO_URL / ODOO_API_KEY not set: calls run without CRM data")
+        audio_server = await asyncio.start_server(self._on_audiosocket, self.settings.audiosocket_host,
+                                                  self.settings.audiosocket_port)
+        self._servers.append(audio_server)
+        runner = web.AppRunner(self.web_app())
+        await runner.setup()
+        site = web.TCPSite(runner, self.settings.http_host, self.settings.http_port)
+        await site.start()
+        self._runner = runner
+        _logger.info("AudioSocket on %s:%s, HTTP on %s:%s", self.settings.audiosocket_host,
+                     self.settings.audiosocket_port, self.settings.http_host, self.settings.http_port)
+
+    async def stop(self):
+        for server in self._servers:
+            server.close()
+            await server.wait_closed()
+        await self._runner.cleanup()
+        await self.http.close()
+
+    # ------------------------------------------------------------------ AudioSocket
+    async def _on_audiosocket(self, reader, writer):
+        if self._slots.locked():
+            _logger.warning("all %s call slots busy: call rejected", self.settings.max_calls)
+            writer.write(asock.pack(asock.KIND_HANGUP))
+            writer.close()
+            return
+        async with self._slots:
+            self.active += 1
+            try:
+                await CallSession(self, reader, writer).run()
+            except Exception:
+                _logger.exception("call failed")
+                try:
+                    writer.close()
+                except Exception:
+                    pass
+            finally:
+                self.active -= 1
+
+    # ------------------------------------------------------------------ HTTP
+    def web_app(self):
+        app = web.Application()
+        app.router.add_post("/calls/{uuid}", self._post_call)
+        app.router.add_get("/health", self._health)
+        return app
+
+    async def _post_call(self, request):
+        data = dict(await request.post())
+        self.registry.put(request.match_info["uuid"], data)
+        return web.Response(text="ok")
+
+    async def _health(self, request):
+        return web.json_response({"ok": True, "active_calls": self.active, "max_calls": self.settings.max_calls})

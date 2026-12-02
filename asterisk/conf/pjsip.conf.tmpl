@@ -1,0 +1,70 @@
+; Asterisk registers on the Moldcell Virtual PBX as the robot employee (SIP login of that
+; employee) and receives the calls the PBX routes to it, including the first leg of makecall.
+; Rendered by entrypoint.sh: only the ${...} variables listed there are replaced.
+
+[global]
+type=global
+user_agent=AKDEV Voice Agent
+endpoint_identifier_order=ip,username,anonymous
+
+[transport-udp]
+type=transport
+protocol=udp
+bind=0.0.0.0:${SIP_PORT}
+external_signaling_address=${PUBLIC_IP}
+external_media_address=${PUBLIC_IP}
+local_net=127.0.0.0/8
+local_net=10.0.0.0/8
+local_net=172.16.0.0/12
+local_net=192.168.0.0/16
+
+[moldcell-auth]
+type=auth
+auth_type=userpass
+username=${SIP_USER}
+password=${SIP_PASSWORD}
+
+[moldcell-reg]
+type=registration
+transport=transport-udp
+outbound_auth=moldcell-auth
+server_uri=sip:${PBX_DOMAIN}
+client_uri=sip:${SIP_USER}@${PBX_DOMAIN}
+contact_user=inbound
+; Moldcell wiki: re-register every 180 s instead of 3600 so NAT bindings stay open
+expiration=180
+retry_interval=30
+forbidden_retry_interval=300
+max_retries=10000
+; inbound calls are matched to the endpoint by the line parameter of our contact
+line=yes
+endpoint=moldcell
+
+[moldcell]
+type=endpoint
+transport=transport-udp
+context=from-moldcell
+disallow=all
+; Moldcell wiki: PCMA, then PCMU; 20 ms
+allow=alaw,ulaw
+outbound_auth=moldcell-auth
+aors=moldcell
+from_user=${SIP_USER}
+from_domain=${PBX_DOMAIN}
+direct_media=no
+rtp_symmetric=yes
+force_rport=yes
+rewrite_contact=yes
+dtmf_mode=rfc4733
+rtp_timeout=60
+
+[moldcell]
+type=aor
+contact=sip:${PBX_DOMAIN}
+qualify_frequency=60
+
+[moldcell-identify]
+type=identify
+endpoint=moldcell
+match=${PBX_DOMAIN}
+match=${PBX_SUBNET}

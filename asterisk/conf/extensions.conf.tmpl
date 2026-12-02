@@ -1,0 +1,43 @@
+; Every call from the PBX goes to the voice service:
+; 1. a UUID for the call (AudioSocket requires one);
+; 2. CURL: caller number to the service (AudioSocket itself carries only the UUID);
+; 3. AudioSocket: the call audio, slin 8 kHz, until one side hangs up.
+
+[general]
+static=yes
+writeprotect=yes
+
+[globals]
+VOICE_HTTP=http://${VOICE_HOST}:${VOICE_HTTP_PORT}
+VOICE_AUDIOSOCKET=${VOICE_HOST}:${VOICE_AUDIOSOCKET_PORT}
+
+[from-moldcell]
+exten => _X.,1,Set(ROBOT_EXTEN=${EXTEN})
+ same => n,Goto(robot,s,1)
+exten => _[a-zA-Z+].,1,Set(ROBOT_EXTEN=${EXTEN})
+ same => n,Goto(robot,s,1)
+exten => s,1,Set(ROBOT_EXTEN=s)
+ same => n,Goto(robot,s,1)
+
+[robot]
+exten => s,1,NoOp(AI call from ${CALLERID(num)} to ${ROBOT_EXTEN})
+ same => n,Answer()
+ ; FILE() cannot read /proc (size 0): SHELL, newline filtered out
+ same => n,Set(CALL_UUID=${FILTER(0-9a-f-,${SHELL(cat /proc/sys/kernel/random/uuid)})})
+ same => n,Set(CURLOPT(conntimeout)=2)
+ same => n,Set(CURLOPT(httptimeout)=3)
+ same => n,Set(REGISTERED=${CURL(${VOICE_HTTP}/calls/${CALL_UUID},caller=${URIENCODE(${CALLERID(num)})}&name=${URIENCODE(${CALLERID(name)})}&exten=${URIENCODE(${ROBOT_EXTEN})})})
+ same => n,GotoIf($["${REGISTERED}" != "ok"]?unavailable)
+ same => n,AudioSocket(${CALL_UUID},${VOICE_AUDIOSOCKET})
+ same => n,Hangup()
+ same => n(unavailable),NoOp(Voice service not reachable: ${REGISTERED})
+ same => n,Hangup(41)
+
+; Self-test without the PBX, from the Asterisk console (talks to the real agent, ~10 s of tone):
+;   asterisk -rx "channel originate Local/37369123456@akd-selftest application Milliwatt"
+; Not reachable from SIP: no endpoint uses this context.
+[akd-selftest]
+exten => _X.,1,Set(CALLERID(num)=${EXTEN})
+ same => n,Set(TIMEOUT(absolute)=20)
+ same => n,Set(ROBOT_EXTEN=selftest)
+ same => n,Goto(robot,s,1)
