@@ -5,12 +5,12 @@ import logging
 from markupsafe import escape
 
 from . import audiosocket as asock
-from .audio import Converter
+from .audio import AmbienceLoop, Converter
 from .context import CallContext, resolve, target_record
 from .elevenlabs import Conversation, Handlers
 from .odoo import OdooError
 from .texts import texts
-from .tools import Tools
+from .tools import Tools, prefetch_invoices
 
 _logger = logging.getLogger(__name__)
 
@@ -25,7 +25,8 @@ class CallSession(Handlers):
         self.reader = reader
         self.writer = writer
         self.ctx = CallContext()
-        self.pacer = asock.Pacer(writer)
+        ambience = getattr(app, "ambience", None)
+        self.pacer = asock.Pacer(writer, AmbienceLoop(ambience) if ambience is not None else None)
         self.converter = Converter(self.settings.elevenlabs_input_format, self.settings.elevenlabs_output_format)
         self.conversation = None
         self.tools = None
@@ -40,6 +41,9 @@ class CallSession(Handlers):
             self.log(logging.WARNING, "connection without UUID")
             return await self._close_socket()
         self.ctx.uuid = asock.parse_uuid(first[1])
+        # the signed URL does not depend on the caller: fetch it while Odoo is asked who calls
+        self.conversation = Conversation(self.app.http, self.settings, self)
+        signed_url = asyncio.create_task(self.conversation.signed_url(), name="signed-url")
         meta = await self.app.registry.wait(self.ctx.uuid, timeout=2.0) or {}
         self.ctx.caller = (meta.get("caller") or "").strip()
         self.ctx.exten = (meta.get("exten") or "").strip()
@@ -50,11 +54,20 @@ class CallSession(Handlers):
         self.log(logging.INFO, "%s, partner %s, purpose %r", self.ctx.direction,
                  self.ctx.partner_id or "unknown", self.ctx.purpose)
 
-        self.conversation = Conversation(self.app.http, self.settings, self)
+        # invoices load while the socket to the agent opens (TLS handshake)
+        invoices = (asyncio.create_task(prefetch_invoices(self.app.odoo, self.ctx), name="invoices")
+                    if self.settings.prefetch_invoices else None)
         try:
-            await self.conversation.connect(self.ctx.dynamic_variables(), self._overrides())
+            await self.conversation.open(await signed_url)
+            if invoices:
+                await invoices
+            await self.conversation.start(self.ctx.dynamic_variables(), self._overrides())
         except Exception as err:
             self.log(logging.ERROR, "agent not reachable: %s", err)
+            for task in (signed_url, invoices):
+                if task and not task.done():
+                    task.cancel()
+            await self.conversation.close()
             await self._hangup()
             return await self._close_socket()
 

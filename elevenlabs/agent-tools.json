@@ -1,5 +1,5 @@
 {
-  "_comment": "Client tools of the agent (ElevenLabs: Agent > Tools > Add tool > Client). Names must match exactly. Tick 'Wait for response' for all of them. Also enable the system tool end_call.",
+  "_comment": "Client tools of the agent (ElevenLabs: Agent > Tools > Add tool > Client). Names must match exactly. Tick 'Wait for response' for all of them. Also enable the system tool end_call. Optional tool_call_sound (typing, elevator1..4) plays while the service answers; tools are shared by all branches of the agent.",
   "tools": [
     {
       "type": "client",
@@ -13,6 +13,7 @@
       "name": "get_open_invoices",
       "description": "Unpaid invoices of the customer from the CRM: number, due date, overdue flag, amount left to pay, currency. Use before talking about debts; never invent amounts.",
       "parameters": {"type": "object", "properties": {}, "required": []},
+      "tool_call_sound": "typing",
       "expects_response": true
     },
     {
@@ -32,6 +33,7 @@
         },
         "required": ["outcome", "summary"]
       },
+      "tool_call_sound": "typing",
       "expects_response": true
     },
     {
@@ -46,6 +48,7 @@
         },
         "required": ["reason"]
       },
+      "tool_call_sound": "typing",
       "expects_response": true
     }
   ]

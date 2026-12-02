@@ -4,10 +4,15 @@
 Reads ../.env (or the environment):
   ELEVENLABS_API_KEY      required
   ELEVENLABS_AGENT_ID     empty: a new agent is created and its ID printed; set: that agent is updated
+  ELEVENLABS_BRANCH_ID    set: that branch of the agent is updated instead of main (try changes there first)
   ELEVENLABS_BASE_URL     default https://api.elevenlabs.io
   AGENT_VOICE_ID          default 6gs4Nc3jAINHpczl2vtf
   AGENT_COMPANY_NAME      company the agent speaks for
-  AGENT_LLM               default gemini-2.5-flash (fast; any LLM the agent platform offers)
+  AGENT_LLM               default gemini-3.5-flash-lite (fast; any LLM the agent platform offers)
+  AGENT_REASONING         default minimal: no long thinking before each answer (latency)
+  AGENT_SERVICE_TIER      default standard; fast: lower latency at a higher token price
+  AGENT_TIMEZONE          default Europe/Chisinau: the agent knows today's date ("pay on Friday")
+  AGENT_STABILITY / AGENT_SIMILARITY / AGENT_SPEED   voice; defaults 0.4 / 0.8 / 1.03 (livelier than 0.5 / 0.75 / 1.0)
   AGENT_LANGUAGE          default ro; ru and en are added with automatic language detection
   AGENT_FIRST_MESSAGE     greeting; default in Romanian
 
@@ -30,8 +35,15 @@ TOOLS_FILE = HERE / "agent-tools.json"
 PROMPT_FILE = HERE / "prompt.md"
 
 DYNAMIC_VARIABLES = ("customer_name", "customer_known", "customer_phone", "call_direction", "call_purpose",
-                     "salesperson")
+                     "salesperson", "open_invoices")
 EXTRA_LANGUAGES = ("ru", "en")
+
+# said while the LLM is still thinking; sounds alike in Romanian, Russian and English
+FILLERS = ("Mhm…", "Hmm…", "Mm-hm.")
+# the caller's "yes / aha" while the agent speaks is backchannelling, not an interruption
+# ("nu", "нет", "stop" are left out on purpose: those must interrupt)
+BACKCHANNEL = ("da", "da da", "aha", "mhm", "mm", "bine", "ok", "okay", "așa",
+               "да", "ага", "угу", "ну да", "так", "yes", "yeah", "uh-huh")
 
 
 def load_env():
@@ -79,6 +91,9 @@ def tool_configs():
             "parameters": tool["parameters"],
             "expects_response": True,
             "response_timeout_secs": 10,
+            # optional per tool in agent-tools.json, e.g. "typing" while Odoo answers
+            **({"tool_call_sound": tool["tool_call_sound"], "tool_call_sound_behavior": "always"}
+               if tool.get("tool_call_sound") else {}),
         })
     return configs
 
@@ -132,7 +147,10 @@ def agent_body(tool_ids):
                 "dynamic_variables": {"dynamic_variable_placeholders": {name: "" for name in DYNAMIC_VARIABLES}},
                 "prompt": {
                     "prompt": prompt,
-                    "llm": setting("AGENT_LLM", "gemini-2.5-flash"),
+                    "llm": setting("AGENT_LLM", "gemini-3.5-flash-lite"),
+                    "reasoning_effort": setting("AGENT_REASONING", "minimal"),
+                    "service_tier": setting("AGENT_SERVICE_TIER", "standard"),
+                    "timezone": setting("AGENT_TIMEZONE", "Europe/Chisinau"),
                     "temperature": 0.3,
                     "tool_ids": tool_ids,
                     "built_in_tools": {
@@ -147,6 +165,25 @@ def agent_body(tool_ids):
                 "voice_id": setting("AGENT_VOICE_ID", "6gs4Nc3jAINHpczl2vtf"),
                 "model_id": setting("AGENT_TTS_MODEL", "eleven_flash_v2_5"),
                 "agent_output_audio_format": "pcm_8000",
+                "stability": float(setting("AGENT_STABILITY", "0.4")),
+                "similarity_boost": float(setting("AGENT_SIMILARITY", "0.8")),
+                "speed": float(setting("AGENT_SPEED", "1.03")),
+            },
+            "turn": {
+                # starts the answer during the caller's pause, before the turn is certain (latency)
+                "speculative_turn": True,
+                # "eager" answers sooner but cuts customers off mid-sentence; keep normal for debt calls
+                "turn_eagerness": "normal",
+                "soft_timeout_config": {
+                    "timeout_seconds": 1.5,
+                    "message": FILLERS[0],
+                    "additional_soft_timeout_messages": list(FILLERS[1:]),
+                    "max_soft_timeouts_per_generation": len(FILLERS),  # the API keeps one per filler
+                    "randomize_fillers": True,
+                    "pause_after_filler": True,
+                    "disable_until_first_user_message": True,
+                },
+                "interruption_ignore_terms": list(BACKCHANNEL),
             },
             "language_presets": {lang: {"overrides": {}} for lang in EXTRA_LANGUAGES if lang != language},
         },
@@ -171,9 +208,10 @@ def main():
     api = Api(setting("ELEVENLABS_BASE_URL", "https://api.elevenlabs.io"), key)
     body = agent_body(sync_tools(api))
     agent_id = setting("ELEVENLABS_AGENT_ID")
+    branch_id = setting("ELEVENLABS_BRANCH_ID")
     if agent_id:
-        api("PATCH", f"/v1/convai/agents/{agent_id}", body)
-        print(f"agent {agent_id}: updated")
+        api("PATCH", f"/v1/convai/agents/{agent_id}", body, query={"branch_id": branch_id} if branch_id else None)
+        print(f"agent {agent_id}{' branch ' + branch_id if branch_id else ''}: updated")
     else:
         agent_id = api("POST", "/v1/convai/agents/create", body)["agent_id"]
         print(f"agent created: {agent_id}\nput it into .env: ELEVENLABS_AGENT_ID={agent_id}")

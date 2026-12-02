@@ -3,6 +3,9 @@
 audioop left the standard library in Python 3.13, so G.711 mu-law is done here with numpy
 and resampling with soxr (streaming, so chunk borders do not click).
 """
+import random
+import wave
+
 import numpy as np
 import soxr
 
@@ -87,3 +90,38 @@ class Converter:
         else:
             self._carry = b""
         return self._down(data)
+
+
+# ---------------------------------------------------------------- ambience
+def load_ambience(path, gain):
+    """Samples of an ambience loop (WAV, 8 kHz mono 16-bit), already scaled by gain, as int32."""
+    with wave.open(path, "rb") as w:
+        shape = (w.getframerate(), w.getnchannels(), w.getsampwidth())
+        if shape != (ASTERISK_RATE, 1, 2):
+            raise ValueError(f"{path}: need 8000 Hz mono 16-bit, got {shape[0]} Hz, "
+                             f"{shape[1]} channel(s), {shape[2] * 8}-bit")
+        samples = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+    if len(samples) < ASTERISK_RATE:
+        raise ValueError(f"{path}: shorter than one second")
+    return (samples.astype(np.float32) * float(gain)).round().astype(np.int32)
+
+
+class AmbienceLoop:
+    """One per call: plays the loop from a random point, so parallel calls do not sound alike."""
+
+    def __init__(self, samples, start=None):
+        self.samples = samples
+        self.pos = random.randrange(len(samples)) if start is None else start % len(samples)
+
+    def frame(self, n):
+        """Next n samples of the loop (int32)."""
+        idx = (np.arange(n) + self.pos) % len(self.samples)
+        self.pos = (self.pos + n) % len(self.samples)
+        return self.samples[idx]
+
+    def mix(self, voice, n):
+        """Ambience alone (voice is None) or under the voice frame; 16-bit PCM bytes."""
+        out = self.frame(n)
+        if voice:
+            out = out + np.frombuffer(voice, dtype=np.int16)
+        return np.clip(out, -32768, 32767).astype(np.int16).tobytes()

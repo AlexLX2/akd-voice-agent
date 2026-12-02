@@ -1,7 +1,7 @@
 """ElevenLabs Agents conversation over WebSocket.
 
 Protocol as implemented by the official SDK (elevenlabs.conversational_ai.conversation):
-- open the signed URL (GET /v1/convai/conversation/get-signed-url?agent_id=...);
+- open the signed URL (GET /v1/convai/conversation/get-signed-url?agent_id=...[&branch_id=...]);
 - send {"type": "conversation_initiation_client_data", "dynamic_variables": {...}};
 - stream {"user_audio_chunk": base64} in the agent's input format;
 - receive "conversation_initiation_metadata", "audio" (audio_event.audio_base_64,
@@ -58,23 +58,35 @@ class Conversation:
         self._send_lock = asyncio.Lock()
         self._tool_tasks = set()
 
-    async def _signed_url(self):
+    async def signed_url(self):
+        """Does not depend on the call: start it while the caller is looked up in Odoo."""
         url = f"{self.settings.elevenlabs_base_url}/v1/convai/conversation/get-signed-url"
         headers = {"xi-api-key": self.settings.elevenlabs_api_key}
-        async with self.http.get(url, params={"agent_id": self.settings.elevenlabs_agent_id}, headers=headers,
+        params = {"agent_id": self.settings.elevenlabs_agent_id}
+        if self.settings.elevenlabs_branch_id:
+            params["branch_id"] = self.settings.elevenlabs_branch_id
+        async with self.http.get(url, params=params, headers=headers,
                                  timeout=aiohttp.ClientTimeout(total=10)) as response:
             if response.status != 200:
                 raise ElevenLabsError(f"signed URL: HTTP {response.status} {(await response.text())[:200]}")
             data = await response.json()
         return data["signed_url"]
 
-    async def connect(self, dynamic_variables, overrides=None):
-        url = await self._signed_url()
+    async def open(self, url=None):
+        """Open the socket; the conversation starts with start(). Split so that the TLS handshake
+        runs while the last Odoo data of the call is still loading."""
+        url = url or await self.signed_url()
         self.ws = await self.http.ws_connect(url, heartbeat=None, max_msg_size=0, timeout=aiohttp.ClientWSTimeout(ws_close=5))
+
+    async def start(self, dynamic_variables, overrides=None):
         message = {"type": "conversation_initiation_client_data", "dynamic_variables": dynamic_variables}
         if overrides:
             message["conversation_config_override"] = overrides
         await self._send(message)
+
+    async def connect(self, dynamic_variables, overrides=None):
+        await self.open()
+        await self.start(dynamic_variables, overrides)
 
     async def _send(self, message):
         if self.ws is None or self.ws.closed:

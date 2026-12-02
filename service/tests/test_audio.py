@@ -1,12 +1,13 @@
 import asyncio
 import math
 import struct
+import wave
 
 import numpy as np
 import pytest
 
 from akd_voice import audiosocket as asock
-from akd_voice.audio import Converter, parse_format, ulaw_decode, ulaw_encode
+from akd_voice.audio import AmbienceLoop, Converter, load_ambience, parse_format, ulaw_decode, ulaw_encode
 
 
 def _tone(rate, seconds=0.2, freq=440, amp=8000):
@@ -98,4 +99,41 @@ async def test_pacer_real_time_and_barge_in():
     await asyncio.sleep(0.15)
     last = writer.frames[-1]
     assert last[0] == asock.KIND_AUDIO and len(last) == 3 + asock.FRAME_BYTES
+    await pacer.close()
+
+
+def _wav(path, rate=8000, channels=1, seconds=2.0, value=1000):
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(struct.pack("<h", value) * int(rate * seconds) * channels)
+    return str(path)
+
+
+def test_ambience_load_and_mix(tmp_path):
+    samples = load_ambience(_wav(tmp_path / "a.wav"), gain=0.5)
+    assert len(samples) == 16000 and samples[0] == 500
+    loop = AmbienceLoop(samples, start=15990)
+    alone = np.frombuffer(loop.mix(None, 160), dtype=np.int16)
+    assert len(alone) == 160 and (alone == 500).all()  # wraps around the end of the loop
+    voice = struct.pack("<h", 32700) * 160
+    mixed = np.frombuffer(loop.mix(voice, 160), dtype=np.int16)
+    assert (mixed == 32767).all()  # clipped, not wrapped
+    with pytest.raises(ValueError):
+        load_ambience(_wav(tmp_path / "b.wav", rate=16000), gain=0.5)
+    with pytest.raises(ValueError):
+        load_ambience(_wav(tmp_path / "c.wav", channels=2), gain=0.5)
+
+
+async def test_pacer_sends_ambience_in_pauses(tmp_path):
+    writer = _Writer()
+    pacer = asock.Pacer(writer, AmbienceLoop(load_ambience(_wav(tmp_path / "a.wav"), gain=0.1)))
+    pacer.start()
+    await asyncio.sleep(0.3)  # nothing fed: the caller still hears the room
+    assert 12 <= len(writer.frames) <= 18, len(writer.frames)
+    assert all(len(frame) == 3 + asock.FRAME_BYTES for frame in writer.frames)
+    pacer.feed(b"\x00\x00" * 160)
+    await pacer.wait_drained(timeout=1)
+    assert pacer.drained.is_set()
     await pacer.close()
