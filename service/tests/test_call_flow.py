@@ -62,10 +62,12 @@ class FakeAgent:
         self.user_audio = 0
         self.tool_results = {}
         self.pong = False
+        self.signed_url_query = None
 
     async def signed_url(self, request):
         assert request.headers["xi-api-key"] == "el-key"
         assert request.query["agent_id"] == "agent_1"
+        self.signed_url_query = dict(request.query)
         return web.json_response({"signed_url": f"ws://{request.host}/ws"})
 
     async def ws(self, request):
@@ -174,6 +176,10 @@ async def test_outbound_call_with_odoo_context_tools_and_transcript(stack):
     assert variables["customer_name"] == "Client SRL"
     assert variables["call_direction"] == "outbound"
     assert variables["call_purpose"] == "INV/2026/00012, 1250 MDL"
+    # open invoices were loaded before the agent started: no tool call needed to talk about the debt
+    prefetched = json.loads(variables["open_invoices"])
+    assert prefetched["count"] == 1 and prefetched["open_invoices"][0]["left_to_pay"] == 1250.0
+    assert "branch_id" not in agent.signed_url_query
     # caller audio reached the agent resampled to 16 kHz; the agent's 1 s reached the caller at 8 kHz
     assert agent.user_audio >= 16000
     assert 15000 <= received["audio"] <= 17000
@@ -204,6 +210,7 @@ async def test_inbound_unknown_number(stack):
     await _asterisk_call(app, caller="37360000000")
     variables = agent.init["dynamic_variables"]
     assert variables["customer_known"] == "no" and variables["call_direction"] == "inbound"
+    assert variables["open_invoices"] == ""
     assert json.loads(agent.tool_results["t1"]["result"])["known"] is False
     assert "not a known customer" in agent.tool_results["t2"]["result"]
     # no call record and no partner: outcome is kept in the transcript only, nothing written
@@ -224,3 +231,12 @@ async def test_health(stack):
     async with aiohttp.ClientSession() as http:
         async with http.get(f"http://127.0.0.1:{app.settings.http_port}/health") as r:
             assert (await r.json())["ok"] is True
+
+
+async def test_branch_and_no_prefetch(stack):
+    app, odoo, agent = stack
+    app.settings.elevenlabs_branch_id = "agtbrch_test"
+    app.settings.prefetch_invoices = False
+    await _asterisk_call(app)
+    assert agent.signed_url_query["branch_id"] == "agtbrch_test"
+    assert agent.init["dynamic_variables"]["open_invoices"] == ""

@@ -7,11 +7,13 @@ HTTP (bound to localhost by default):
 import asyncio
 import logging
 import time
+import wave
 
 import aiohttp
 from aiohttp import web
 
 from . import audiosocket as asock
+from .audio import load_ambience
 from .call import CallSession
 from .odoo import Odoo
 
@@ -55,6 +57,7 @@ class App:
         self.registry = Registry()
         self.http = None
         self.odoo = None
+        self.ambience = None  # scaled samples of AMBIENCE_WAV, shared by all calls
         self.active = 0
         self._slots = asyncio.Semaphore(settings.max_calls)
         self._servers = []
@@ -65,6 +68,13 @@ class App:
             self.odoo = Odoo(self.http, self.settings)
         else:
             _logger.warning("ODOO_URL / ODOO_API_KEY not set: calls run without CRM data")
+        if self.settings.ambience_wav:
+            try:
+                self.ambience = load_ambience(self.settings.ambience_wav, self.settings.ambience_gain)
+                _logger.info("ambience %s, %.1f s, gain %s", self.settings.ambience_wav,
+                             len(self.ambience) / 8000, self.settings.ambience_gain)
+            except (OSError, ValueError, EOFError, wave.Error) as err:
+                _logger.error("ambience not loaded, calls go without it: %s", err)
         audio_server = await asyncio.start_server(self._on_audiosocket, self.settings.audiosocket_host,
                                                   self.settings.audiosocket_port)
         self._servers.append(audio_server)

@@ -36,6 +36,7 @@ class CallContext:
     purpose: str = ""
     transcript: list = field(default_factory=list)
     outcome_recorded: bool = False
+    open_invoices: str = ""   # JSON loaded before the agent starts, "" when not loaded
 
     def dynamic_variables(self):
         """Variables of the agent prompt ({{customer_name}} etc.); always all of them, as strings."""
@@ -46,6 +47,7 @@ class CallContext:
             "call_direction": self.direction,
             "call_purpose": self.purpose or "",
             "salesperson": self.salesperson_name or "",
+            "open_invoices": self.open_invoices or "",
         }
 
     def language_code(self):

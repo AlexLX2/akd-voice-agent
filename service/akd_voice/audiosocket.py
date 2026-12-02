@@ -52,8 +52,10 @@ def parse_uuid(payload):
 class Pacer:
     """Sends buffered audio to Asterisk one 20 ms frame at a time, in real time."""
 
-    def __init__(self, writer):
+    def __init__(self, writer, ambience=None):
         self.writer = writer
+        # AmbienceLoop: with it a frame goes out every tick, the agent's voice mixed over the loop
+        self.ambience = ambience
         self.buffer = bytearray()
         self._task = None
         self._closed = False
@@ -83,18 +85,21 @@ class Pacer:
             # so chunk borders inside a phrase do not get silence inserted
             short = 0 < len(self.buffer) < FRAME_BYTES
             short_ticks = short_ticks + 1 if short else 0
+            voice = None
             if len(self.buffer) >= FRAME_BYTES or short_ticks > 2:
                 short_ticks = 0
-                frame = bytes(self.buffer[:FRAME_BYTES])
+                voice = bytes(self.buffer[:FRAME_BYTES])
                 del self.buffer[:FRAME_BYTES]
-                if len(frame) < FRAME_BYTES:
-                    frame += b"\x00" * (FRAME_BYTES - len(frame))
+                if len(voice) < FRAME_BYTES:
+                    voice += b"\x00" * (FRAME_BYTES - len(voice))
+            frame = self.ambience.mix(voice, FRAME_BYTES // 2) if self.ambience else voice
+            if frame is not None:
                 try:
                     self.writer.write(pack(KIND_AUDIO, frame))
                 except (ConnectionError, RuntimeError):
                     return
-                if not self.buffer:
-                    self.drained.set()
+            if voice is not None and not self.buffer:
+                self.drained.set()
             next_at += interval
             delay = next_at - loop.time()
             if delay < -0.2:  # fell behind (busy loop, pause): restart the clock

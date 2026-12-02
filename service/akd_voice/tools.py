@@ -3,6 +3,7 @@
 Each returns (text for the agent, is_error). Texts are short JSON or plain sentences:
 the agent reads them, the customer never hears them verbatim.
 """
+import asyncio
 import json
 import logging
 import re
@@ -21,6 +22,32 @@ _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 def _json(data):
     return json.dumps(data, ensure_ascii=False, default=str)
+
+
+def invoices_json(rows, today=None):
+    """Open invoices as the agent reads them, from the tool and from {{open_invoices}}."""
+    today = today or date.today().isoformat()
+    invoices = [{
+        "number": row["name"],
+        "date": row.get("invoice_date") or None,
+        "due_date": row.get("invoice_date_due") or None,
+        "overdue": bool(row.get("invoice_date_due")) and row["invoice_date_due"] < today,
+        "total": row.get("amount_total"),
+        "left_to_pay": row.get("amount_residual"),
+        "currency": row["currency_id"][1] if row.get("currency_id") else None,
+    } for row in rows]
+    return _json({"open_invoices": invoices, "count": len(invoices)})
+
+
+async def prefetch_invoices(odoo, ctx, timeout=2.0):
+    """Fill ctx.open_invoices for {{open_invoices}}; on any problem leave it empty and the agent
+    falls back to the get_open_invoices tool."""
+    if odoo is None or not ctx.partner_id:
+        return
+    try:
+        ctx.open_invoices = invoices_json(await asyncio.wait_for(odoo.open_invoices(ctx.partner_id), timeout))
+    except (OdooError, asyncio.TimeoutError) as err:
+        _logger.warning("call %s: invoices not prefetched: %s", ctx.uuid, err)
 
 
 class Tools:
@@ -59,17 +86,7 @@ class Tools:
         if not self.ctx.partner_id:
             return "The caller is not a known customer: there are no invoices to discuss.", False
         rows = await self.odoo.open_invoices(self.ctx.partner_id)
-        today = date.today().isoformat()
-        invoices = [{
-            "number": row["name"],
-            "date": row.get("invoice_date") or None,
-            "due_date": row.get("invoice_date_due") or None,
-            "overdue": bool(row.get("invoice_date_due")) and row["invoice_date_due"] < today,
-            "total": row.get("amount_total"),
-            "left_to_pay": row.get("amount_residual"),
-            "currency": row["currency_id"][1] if row.get("currency_id") else None,
-        } for row in rows]
-        return _json({"open_invoices": invoices, "count": len(invoices)}), False
+        return invoices_json(rows), False
 
     async def tool_record_outcome(self, outcome, summary="", promise_date=None):
         t = texts()

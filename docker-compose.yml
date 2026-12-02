@@ -6,6 +6,9 @@ services:
     image: akdev/akd-voice:latest
     network_mode: host
     env_file: .env
+    volumes:
+      # background ambience (AMBIENCE_WAV=/app/sounds/office.wav), see sounds/README.md
+      - ./sounds:/app/sounds:ro
     restart: unless-stopped
 
   asterisk:

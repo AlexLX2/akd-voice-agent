@@ -36,6 +36,8 @@ class Settings:
     elevenlabs_api_key: str = ""
     elevenlabs_agent_id: str = ""
     elevenlabs_base_url: str = "https://api.elevenlabs.io"
+    # agent branch to talk to (agtbrch_...); empty: the main branch
+    elevenlabs_branch_id: str = ""
     # audio formats configured on the agent (pcm_8000 both ways: no resampling, lowest latency);
     # the metadata event of the conversation overrides them
     elevenlabs_input_format: str = "pcm_8000"
@@ -54,6 +56,15 @@ class Settings:
     pending_call_window: int = 90
     # post the transcript of each call to Odoo
     odoo_log_transcript: bool = True
+    # load the partner's open invoices before the agent starts ({{open_invoices}} in the prompt):
+    # the agent talks about debts without a tool call, which is the longest pause of a call
+    prefetch_invoices: bool = True
+
+    # background ambience the caller hears under the agent and in its pauses:
+    # a seamless loop, WAV, 8 kHz mono 16-bit; empty: none
+    ambience_wav: str = ""
+    # loudness of the ambience: 0.05 is about -26 dB under full scale
+    ambience_gain: float = 0.05
 
     log_level: str = "INFO"
     extra: dict = field(default_factory=dict)
@@ -74,6 +85,7 @@ class Settings:
             elevenlabs_api_key=_env("ELEVENLABS_API_KEY", required=True),
             elevenlabs_agent_id=_env("ELEVENLABS_AGENT_ID", required=True),
             elevenlabs_base_url=_env("ELEVENLABS_BASE_URL", "https://api.elevenlabs.io").rstrip("/"),
+            elevenlabs_branch_id=_env("ELEVENLABS_BRANCH_ID", "") or "",
             elevenlabs_input_format=_env("ELEVENLABS_INPUT_FORMAT", "pcm_8000"),
             elevenlabs_output_format=_env("ELEVENLABS_OUTPUT_FORMAT", "pcm_8000"),
             elevenlabs_language_override=_bool("ELEVENLABS_LANGUAGE_OVERRIDE", False),
@@ -84,5 +96,8 @@ class Settings:
             robot_pbx_login=_env("ROBOT_PBX_LOGIN", "robot"),
             pending_call_window=_int("PENDING_CALL_WINDOW", 90),
             odoo_log_transcript=_bool("ODOO_LOG_TRANSCRIPT", True),
+            prefetch_invoices=_bool("PREFETCH_INVOICES", True),
+            ambience_wav=_env("AMBIENCE_WAV", "") or "",
+            ambience_gain=float(_env("AMBIENCE_GAIN", "0.05")),
             log_level=_env("LOG_LEVEL", "INFO"),
         )
