@@ -4,11 +4,11 @@
 Reads ../.env (or the environment):
   ELEVENLABS_API_KEY      required
   ELEVENLABS_AGENT_ID     empty: a new agent is created and its ID printed; set: that agent is updated
-  ELEVENLABS_BRANCH_ID    set: that branch of the agent is updated instead of main (try changes there first)
+  ELEVENLABS_BRANCH_ID    set: that branch of the agent is updated instead of main (empty: main, the default)
   ELEVENLABS_BASE_URL     default https://api.elevenlabs.io
   AGENT_VOICE_ID          default rBzHJKq73L8HR9Up1tvB (Avrora AI, made with Voice Design)
   AGENT_COMPANY_NAME      company the agent speaks for
-  AGENT_ASSISTANT         name the agent introduces itself with; default Aurora
+  AGENT_ASSISTANT         name the agent introduces itself with; default Avrora
   AGENT_ASSISTANT_RU      the same name in Russian; default Аврора
   AGENT_LLM               default gemini-3.5-flash-lite (fast; any LLM the agent platform offers)
   AGENT_REASONING         default minimal: no long thinking before each answer (latency)
@@ -136,7 +136,7 @@ def system_tool(name, **params):
 
 def agent_body(tool_ids):
     company = setting("AGENT_COMPANY_NAME", "AKDEV Solutions")
-    assistant = setting("AGENT_ASSISTANT", "Aurora")
+    assistant = setting("AGENT_ASSISTANT", "Avrora")
     prompt = (PROMPT_FILE.read_text(encoding="utf-8").replace("{{company}}", company)
               .replace("{{assistant_ru}}", setting("AGENT_ASSISTANT_RU", "Аврора"))
               .replace("{{assistant}}", assistant))
@@ -152,8 +152,8 @@ def agent_body(tool_ids):
                 "dynamic_variables": {"dynamic_variable_placeholders": {name: "" for name in DYNAMIC_VARIABLES}},
                 "prompt": {
                     "prompt": prompt,
-                    "llm": setting("AGENT_LLM", "gemini-3.5-flash-lite"),
-                    "reasoning_effort": setting("AGENT_REASONING", "minimal"),
+                    "llm": setting("AGENT_LLM", "claude-haiku-5-5"),
+                    "reasoning_effort": setting("AGENT_REASONING", "none"),
                     "service_tier": setting("AGENT_SERVICE_TIER", "standard"),
                     "timezone": setting("AGENT_TIMEZONE", "Europe/Chisinau"),
                     "temperature": 0.3,
@@ -177,8 +177,8 @@ def agent_body(tool_ids):
             "turn": {
                 # starts the answer during the caller's pause, before the turn is certain (latency)
                 "speculative_turn": True,
-                # "eager" answers sooner but cuts customers off mid-sentence; keep normal for debt calls
-                "turn_eagerness": "normal",
+                # "eager" answers sooner but may cut off a caller who pauses mid-sentence; "normal" waits longer
+                "turn_eagerness": setting("AGENT_TURN_EAGERNESS", "eager"),
                 "soft_timeout_config": {
                     "timeout_seconds": 1.5,
                     "message": FILLERS[0],
