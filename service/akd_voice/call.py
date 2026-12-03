@@ -8,6 +8,7 @@ from . import audiosocket as asock
 from .audio import AmbienceLoop, Converter
 from .context import CallContext, resolve, target_record
 from .elevenlabs import Conversation, Handlers
+from .latency import LatencyMeter
 from .odoo import OdooError
 from .texts import texts
 from .tools import Tools, prefetch_invoices
@@ -30,6 +31,7 @@ class CallSession(Handlers):
         self.converter = Converter(self.settings.elevenlabs_input_format, self.settings.elevenlabs_output_format)
         self.conversation = None
         self.tools = None
+        self.latency = LatencyMeter()
 
     def log(self, level, message, *args):
         _logger.log(level, "call %s: " + message, self.ctx.uuid or "?", *args)
@@ -90,7 +92,10 @@ class CallSession(Handlers):
         await self.pacer.close()
         await self._close_socket()
         await self._save_transcript()
-        self.log(logging.INFO, "finished, conversation %s", self.conversation.conversation_id)
+        summary = self.latency.summary()
+        self.log(logging.INFO, "finished, conversation %s, response latency %s", self.conversation.conversation_id,
+                 f"median {summary['median_ms']} ms, max {summary['max_ms']} ms over {summary['turns']} turns"
+                 if summary else "not measured")
 
     def _overrides(self):
         lang = self.ctx.language_code()
@@ -107,6 +112,7 @@ class CallSession(Handlers):
                 return
             kind, payload = message
             if kind == asock.KIND_AUDIO:
+                self.latency.caller_audio(payload)
                 chunk.extend(payload)
                 if len(chunk) >= UPLINK_BYTES:
                     await self.conversation.send_audio(self.converter.to_agent(bytes(chunk)))
@@ -157,6 +163,9 @@ class CallSession(Handlers):
             self.converter = Converter(input_format, output_format)
 
     def on_audio(self, data):
+        latency = self.latency.agent_audio()
+        if latency is not None:
+            self.log(logging.INFO, "response latency %d ms (caller silent -> agent audio)", latency * 1000)
         self.pacer.feed(self.converter.from_agent(data))
 
     def on_interruption(self):
