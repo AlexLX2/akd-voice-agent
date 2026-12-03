@@ -6,8 +6,10 @@ Reads ../.env (or the environment):
   ELEVENLABS_AGENT_ID     empty: a new agent is created and its ID printed; set: that agent is updated
   ELEVENLABS_BRANCH_ID    set: that branch of the agent is updated instead of main (try changes there first)
   ELEVENLABS_BASE_URL     default https://api.elevenlabs.io
-  AGENT_VOICE_ID          default 6gs4Nc3jAINHpczl2vtf
+  AGENT_VOICE_ID          default rBzHJKq73L8HR9Up1tvB (Avrora AI, made with Voice Design)
   AGENT_COMPANY_NAME      company the agent speaks for
+  AGENT_ASSISTANT         name the agent introduces itself with; default Aurora
+  AGENT_ASSISTANT_RU      the same name in Russian; default Аврора
   AGENT_LLM               default gemini-3.5-flash-lite (fast; any LLM the agent platform offers)
   AGENT_REASONING         default minimal: no long thinking before each answer (latency)
   AGENT_SERVICE_TIER      default standard; fast: lower latency at a higher token price
@@ -134,9 +136,12 @@ def system_tool(name, **params):
 
 def agent_body(tool_ids):
     company = setting("AGENT_COMPANY_NAME", "AKDEV Solutions")
-    prompt = PROMPT_FILE.read_text(encoding="utf-8").replace("{{company}}", company)
+    assistant = setting("AGENT_ASSISTANT", "Aurora")
+    prompt = (PROMPT_FILE.read_text(encoding="utf-8").replace("{{company}}", company)
+              .replace("{{assistant_ru}}", setting("AGENT_ASSISTANT_RU", "Аврора"))
+              .replace("{{assistant}}", assistant))
     language = setting("AGENT_LANGUAGE", "ro")
-    first_message = setting("AGENT_FIRST_MESSAGE", f"Bună ziua! Sunt asistentul virtual al companiei {company}.")
+    first_message = setting("AGENT_FIRST_MESSAGE", f"Bună ziua! Sunt {assistant}, asistenta virtuală a companiei {company}.")
     return {
         "name": setting("AGENT_NAME", f"{company} voice agent"),
         "tags": ["akd-voice-agent"],
@@ -162,7 +167,7 @@ def agent_body(tool_ids):
             # phone line: 8 kHz both ways, no resampling in the service (see AGENT.md)
             "asr": {"user_input_audio_format": "pcm_8000"},
             "tts": {
-                "voice_id": setting("AGENT_VOICE_ID", "6gs4Nc3jAINHpczl2vtf"),
+                "voice_id": setting("AGENT_VOICE_ID", "rBzHJKq73L8HR9Up1tvB"),
                 "model_id": setting("AGENT_TTS_MODEL", "eleven_flash_v2_5"),
                 "agent_output_audio_format": "pcm_8000",
                 "stability": float(setting("AGENT_STABILITY", "0.4")),

@@ -9,7 +9,7 @@ python3 elevenlabs/setup_agent.py           # создать агента (ил�
 
 Скрипт берёт ключ из `.env`, создаёт 4 клиентских инструмента из `agent-tools.json`,
 промпт из `prompt.md` и настраивает агента целиком: голос `AGENT_VOICE_ID`
-(по умолчанию `6gs4Nc3jAINHpczl2vtf`), модель `eleven_flash_v2_5`, PCM 8000 Hz в обе стороны,
+(по умолчанию `rBzHJKq73L8HR9Up1tvB`, «Avrora AI» из Voice Design; агент представляется Авророй, `AGENT_ASSISTANT`), модель `eleven_flash_v2_5`, PCM 8000 Hz в обе стороны,
 RO + RU/EN с автоопределением языка, `end_call`, переменные, закрытый доступ.
 Новый агент печатает свой ID — его в `.env` как `ELEVENLABS_AGENT_ID`. Повторный запуск
 обновляет того же агента: правьте `prompt.md` и запускайте снова.
@@ -39,6 +39,7 @@ RO + RU/EN с автоопределением языка, `end_call`, пере�
 | `AGENT_TIMEZONE` | агент знает сегодняшнюю дату: «в пятницу» → `promise_date` |
 | `{{open_invoices}}` + `PREFETCH_INVOICES=true` | счета уже в промпте: нет паузы на инструмент |
 | `AMBIENCE_WAV` | офисный фон под голосом и в паузах, см. `sounds/README.md` |
+| лог `response latency … ms` | задержка на стороне сервиса: клиент замолчал → первый звук агента; в конце звонка медиана и максимум |
 
 `turn_eagerness` оставлен `normal`: `eager` отвечает раньше, но перебивает клиента на полуслове.
 
