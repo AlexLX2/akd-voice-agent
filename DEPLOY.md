@@ -26,7 +26,7 @@
 | `SIP_USER`, `SIP_PASSWORD` | сотрудник-робот в АТС: логин SIP-адреса до `@` и SIP-пароль |
 | `PUBLIC_IP` | публичный IPv4 сервера |
 | `ELEVENLABS_API_KEY`, `ELEVENLABS_AGENT_ID` | кабинет ElevenLabs; агент настроен по `elevenlabs/AGENT.md` |
-| `ODOO_URL`, `ODOO_DB`, `ODOO_API_KEY` | Odoo 19/20 с `akd_moldcell_pbx`; API-ключ технического пользователя |
+| `ODOO_URL`, `ODOO_DB`, `ODOO_API_KEY` | Odoo 19/20 с `akd_moldcell_pbx` и `akd_voice_agent` 1.1+; API-ключ технического пользователя (его язык — язык заметок и задач) |
 | `ROBOT_PBX_LOGIN` | логин робота в Odoo: Контакты → Настройка → PBX employees (галка Robot) |
 
 ## 3. Установка
@@ -45,6 +45,8 @@ docker compose up -d
 ```bash
 # сервис жив
 curl -s http://127.0.0.1:8080/health
+# модуль действий в Odoo найден: строка "Odoo: voice actions v1 ..."
+docker compose logs voice | grep "voice actions"
 # робот зарегистрирован на АТС: статус Registered
 docker compose exec asterisk asterisk -rx "pjsip show registrations"
 # звонок без АТС, прямо в агента (тон ~10 с; в логе сервиса должны быть Odoo и conversation)
@@ -67,6 +69,8 @@ docker compose logs --tail 50 voice
 | Звонок соединяется, тишина в одну сторону | RTP-порты закрыты или неверный `PUBLIC_IP`; `docker compose exec asterisk asterisk -rx "rtp set debug on"` |
 | Агент молчит, в логе `agent not reachable` | ключ/ID ElevenLabs, исходящий HTTPS |
 | `Odoo context not loaded` | `ODOO_URL`, `ODOO_DB`, ключ; модуль `akd_moldcell_pbx` установлен и включён |
+| `akd.voice.action not available` при старте | модуль `akd_voice_agent` не установлен или старше 1.1: задачи, итоги и расшифровки не сохраняются |
+| Агент говорит «коллега перезвонит», задачи нет | в логе `akd_create_task refused: no_assignee`: у клиента нет менеджера и в агенте Odoo не задано «Задачи без менеджера» |
 | Звук «ускоренный» или с треском | формат аудио агента не совпадает: смотрите строку `audio in … out …` в логе |
 
 Логи: `docker compose logs -f voice`, `docker compose logs -f asterisk`.

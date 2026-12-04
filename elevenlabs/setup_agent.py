@@ -37,7 +37,7 @@ TOOLS_FILE = HERE / "agent-tools.json"
 PROMPT_FILE = HERE / "prompt.md"
 
 DYNAMIC_VARIABLES = ("customer_name", "customer_known", "customer_phone", "call_direction", "call_purpose",
-                     "salesperson", "open_invoices")
+                     "salesperson", "open_invoices", "now")
 EXTRA_LANGUAGES = ("ru", "en")
 
 # said while the LLM is still thinking; sounds alike in Romanian, Russian and English

@@ -2,22 +2,20 @@
 
 Each returns (text for the agent, is_error). Texts are short JSON or plain sentences:
 the agent reads them, the customer never hears them verbatim.
+
+Reads (who is calling, open invoices) are done here. Everything the call writes into Odoo
+goes to the akd.voice.action methods of the akd_voice_agent module: the rules (which record,
+who gets the task, duplicates, calendar, texts) live in Odoo, this only passes on what the
+agent decided.
 """
 import asyncio
 import json
 import logging
-import re
 from datetime import date
 
-from markupsafe import escape
-
-from .context import target_record
 from .odoo import OdooError
-from .texts import OUTCOMES, texts
 
 _logger = logging.getLogger(__name__)
-
-_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def _json(data):
@@ -69,7 +67,15 @@ class Tools:
             _logger.warning("call %s: tool %s: %s", self.ctx.uuid, name, err)
             return "The CRM did not answer. Do not invent data; offer a call back from a colleague.", True
 
-    # ------------------------------------------------------------------ tools
+    async def _action(self, method, **values):
+        """Run an akd.voice.action method for this call; its answer goes to the agent as it is."""
+        answer = await self.odoo.action(method, **values, **self.ctx.odoo_refs())
+        self.ctx.remember_call(answer)
+        if not answer.get("ok"):
+            _logger.info("call %s: %s refused: %s", self.ctx.uuid, method, answer.get("error"))
+        return _json(answer), not answer.get("ok")
+
+    # ------------------------------------------------------------------ reads
     async def tool_get_customer(self):
         ctx = self.ctx
         return _json({
@@ -80,6 +86,7 @@ class Tools:
             "salesperson": ctx.salesperson_name or None,
             "call_direction": ctx.direction,
             "call_purpose": ctx.purpose or None,
+            "now": ctx.now_text(),
         }), False
 
     async def tool_get_open_invoices(self):
@@ -88,46 +95,21 @@ class Tools:
         rows = await self.odoo.open_invoices(self.ctx.partner_id)
         return invoices_json(rows), False
 
-    async def tool_record_outcome(self, outcome, summary="", promise_date=None):
-        t = texts()
-        if outcome not in OUTCOMES:
-            return f"outcome must be one of: {', '.join(OUTCOMES)}", True
-        if promise_date and not _DATE.match(str(promise_date)):
-            return "promise_date must be YYYY-MM-DD", True
-        model, record_id = await target_record(self.odoo, self.ctx)
-        if not model:
-            return "Nothing in the CRM to attach the outcome to; it is kept in the transcript.", False
-        lines = [f"<b>{escape(t['outcome_title'])}</b>: {escape(t['outcomes'][outcome])}"]
-        if summary:
-            lines.append(str(escape(summary)))
-        if promise_date:
-            lines.append(escape(t["promise"].format(date=promise_date)))
-        await self.odoo.post_note(model, record_id, "<br/>".join(str(line) for line in lines))
-        if promise_date:
-            await self.odoo.schedule_activity(
-                model, record_id, summary=t["promise"].format(date=promise_date), note=str(escape(summary or "")),
-                date_deadline=promise_date, user_id=self.ctx.salesperson_id or None,
-            )
-        self.ctx.outcome_recorded = True
-        return "Saved.", False
+    # ------------------------------------------------------------------ writes (in Odoo)
+    async def tool_create_task(self, title="", due="", details="", kind="todo"):
+        return await self._action("akd_create_task", title=title, due=due or False, details=details, kind=kind)
 
     async def tool_request_callback(self, reason="", preferred_time=""):
-        t = texts()
-        model, record_id = await target_record(self.odoo, self.ctx)
-        if not model:
-            return "No CRM record for this number; ask the customer to call the office.", True
-        note = []
-        if reason:
-            note.append(f"{escape(t['reason'])}: {escape(reason)}")
-        if preferred_time:
-            note.append(f"{escape(t['when'])}: {escape(preferred_time)}")
-        note.append(f"{escape(self.ctx.phone or self.ctx.caller)}")
-        await self.odoo.schedule_activity(
-            model, record_id, summary=t["callback"], note="<br/>".join(str(n) for n in note),
-            date_deadline=date.today().isoformat(), user_id=self.ctx.salesperson_id or None,
-            activity_xmlid="mail.mail_activity_data_call",
-        )
-        return "A colleague will call back; tell the customer so.", False
+        """Before create_task: kept for agents not updated yet; a call-back task for today."""
+        details = "; ".join(text for text in (reason, preferred_time) if text)
+        return await self._action("akd_create_task", title="", due=False, details=details, kind="callback")
+
+    async def tool_record_outcome(self, outcome, summary="", promise_date=None):
+        answer, is_error = await self._action("akd_record_outcome", outcome=outcome, summary=summary,
+                                              promise_date=promise_date or False)
+        if not is_error:
+            self.ctx.outcome_recorded = True
+        return answer, is_error
 
 
 def _clean(parameters):

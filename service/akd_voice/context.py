@@ -3,7 +3,8 @@ import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .odoo import OdooError
 
@@ -30,13 +31,14 @@ class CallContext:
     partner_id: int = 0
     partner_name: str = ""
     lang: str = ""
-    salesperson_id: int = 0
     salesperson_name: str = ""
     pbx_call_id: int = 0      # akd.pbx.call record, when known
     purpose: str = ""
     transcript: list = field(default_factory=list)
     outcome_recorded: bool = False
     open_invoices: str = ""   # JSON loaded before the agent starts, "" when not loaded
+    timezone: str = "Europe/Chisinau"  # of the agent: "in two hours" is counted from {{now}} in it
+    agent_id: str = ""        # ElevenLabs agent, so Odoo picks the settings of this agent
 
     def dynamic_variables(self):
         """Variables of the agent prompt ({{customer_name}} etc.); always all of them, as strings."""
@@ -48,7 +50,30 @@ class CallContext:
             "call_purpose": self.purpose or "",
             "salesperson": self.salesperson_name or "",
             "open_invoices": self.open_invoices or "",
+            "now": self.now_text(),
         }
+
+    def now_text(self):
+        """Local date, time and weekday for the prompt: "2026-12-04 21:40, Friday"."""
+        try:
+            zone = ZoneInfo(self.timezone or "UTC")
+        except (ZoneInfoNotFoundError, ValueError):
+            zone = ZoneInfo("UTC")
+        return datetime.now(zone).strftime("%Y-%m-%d %H:%M, %A")
+
+    def odoo_refs(self):
+        """Who and which call, for the akd.voice.action methods; Odoo picks the record from them."""
+        return {
+            "partner_id": self.partner_id or False,
+            "pbx_call_id": self.pbx_call_id or False,
+            "phone": self.phone or self.caller or "",
+            "agent_id": self.agent_id or "",
+        }
+
+    def remember_call(self, answer):
+        """Odoo answers with the call record it wrote to: the next action goes to the same one."""
+        if isinstance(answer, dict) and answer.get("call_id"):
+            self.pbx_call_id = answer["call_id"]
 
     def language_code(self):
         """"ro_RO" -> "ro" for the ElevenLabs language override."""
@@ -93,27 +118,4 @@ async def _resolve(odoo, ctx):
             ctx.phone = robot_call.get("phone") or ctx.caller
             info = await odoo.lookup_phone(ctx.phone)
     _apply_lookup(ctx, info)
-    if ctx.partner_id:
-        partner = await odoo.partner(ctx.partner_id)
-        if partner and partner.get("user_id"):
-            ctx.salesperson_id = partner["user_id"][0]
     return ctx
-
-
-async def target_record(odoo, ctx):
-    """(model, id) where notes and activities of this call go: the call record, else the partner."""
-    if ctx.pbx_call_id:
-        return "akd.pbx.call", ctx.pbx_call_id
-    key = phone_key(ctx.phone)
-    if key:
-        # the PBX has normally reported the call to Odoo by now
-        since = (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
-        rows = await odoo.call("akd.pbx.call", "search_read",
-                               domain=[("phone_key", "=", key), ("create_date", ">=", since)],
-                               fields=["id"], order="create_date desc, id desc", limit=1)
-        if rows:
-            ctx.pbx_call_id = rows[0]["id"]
-            return "akd.pbx.call", ctx.pbx_call_id
-    if ctx.partner_id:
-        return "res.partner", ctx.partner_id
-    return None, 0

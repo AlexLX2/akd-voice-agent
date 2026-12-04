@@ -2,15 +2,12 @@
 import asyncio
 import logging
 
-from markupsafe import escape
-
 from . import audiosocket as asock
 from .audio import AmbienceLoop, Converter
-from .context import CallContext, resolve, target_record
+from .context import CallContext, resolve
 from .elevenlabs import Conversation, Handlers
 from .latency import LatencyMeter
 from .odoo import OdooError
-from .texts import texts
 from .tools import Tools, prefetch_invoices
 
 _logger = logging.getLogger(__name__)
@@ -25,7 +22,8 @@ class CallSession(Handlers):
         self.settings = app.settings
         self.reader = reader
         self.writer = writer
-        self.ctx = CallContext()
+        self.ctx = CallContext(timezone=getattr(app, "timezone", None) or self.settings.agent_timezone,
+                               agent_id=self.settings.elevenlabs_agent_id)
         ambience = getattr(app, "ambience", None)
         self.pacer = asock.Pacer(writer, AmbienceLoop(ambience) if ambience is not None else None)
         self.converter = Converter(self.settings.elevenlabs_input_format, self.settings.elevenlabs_output_format)
@@ -143,15 +141,11 @@ class CallSession(Handlers):
         odoo = self.app.odoo
         if odoo is None or not self.settings.odoo_log_transcript or not self.ctx.transcript:
             return
-        t = texts()
-        lines = [f"<b>{escape(t['transcript_title'])}</b>"]
-        for who, text in self.ctx.transcript:
-            label = t["customer"] if who == "user" else t["agent"]
-            lines.append(f"<b>{escape(label)}:</b> {escape(text)}")
+        lines = [{"who": who, "text": text} for who, text in self.ctx.transcript]
         try:
-            model, record_id = await target_record(odoo, self.ctx)
-            if model:
-                await odoo.post_note(model, record_id, "<br/>".join(lines))
+            answer = await odoo.action("akd_log_transcript", lines=lines, **self.ctx.odoo_refs())
+            if not answer.get("ok"):
+                self.log(logging.WARNING, "transcript not saved: %s", answer.get("error"))
         except OdooError as err:
             self.log(logging.WARNING, "transcript not saved: %s", err)
 

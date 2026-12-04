@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import json
+import re
 import socket
 import uuid as uuidlib
 
@@ -25,6 +26,10 @@ class FakeOdoo:
         self.calls = []
         self.pending = pending
         self.known = known
+        self.actions = True  # akd_voice_agent 1.1 installed
+
+    def actions_called(self, method):
+        return [body for model, name, body in self.calls if (model, name) == ("akd.voice.action", method)]
 
     async def handle(self, request):
         model, method = request.match_info["model"], request.match_info["method"]
@@ -49,8 +54,19 @@ class FakeOdoo:
             return web.json_response([{"name": "INV/2026/00012", "invoice_date": "2026-10-01",
                                        "invoice_date_due": "2026-10-31", "amount_total": 1250.0,
                                        "amount_residual": 1250.0, "currency_id": [1, "MDL"]}])
-        if method in ("message_post", "activity_schedule"):
-            return web.json_response(1)
+        if model == "akd.voice.action":
+            if not self.actions:
+                return web.json_response({"message": "akd.voice.action not found"}, status=404)
+            if method == "akd_api_version":
+                return web.json_response({"version": 1, "actions": ["akd_create_task"], "enabled": True,
+                                          "timezone": "Europe/Chisinau"})
+            if not body.get("partner_id") and not body.get("pbx_call_id"):
+                if method == "akd_create_task":
+                    return web.json_response({"ok": False, "error": "no_record", "message": "No customer."})
+                return web.json_response({"ok": True, "saved": False})
+            if method == "akd_create_task" and body.get("due") == "2020-01-01T10:00":
+                return web.json_response({"ok": False, "error": "due_in_past", "message": "Already passed."})
+            return web.json_response({"ok": True, "saved": True, "activity_id": 9, "call_id": 55})
         return web.json_response({"message": "unexpected"}, status=404)
 
 
@@ -102,12 +118,15 @@ class FakeAgent:
             ("t2", "get_open_invoices", {}),
             ("t3", "record_outcome", {"outcome": "promised_payment", "summary": "Va achita vineri",
                                       "promise_date": "2026-12-05"}),
-            ("t4", "request_callback", {"reason": "vrea factura nouă", "preferred_time": "mâine"}),
+            ("t4", "create_task", {"title": "Reapelați despre factură", "due": "2026-12-05T14:00",
+                                   "details": "vrea factura nouă", "kind": "callback"}),
             ("t5", "no_such_tool", {}),
+            ("t6", "request_callback", {"reason": "vrea un om", "preferred_time": "mâine"}),
+            ("t7", "create_task", {"title": "x", "due": "2020-01-01T10:00"}),
         ):
             await ws.send_json({"type": "client_tool_call", "client_tool_call": {
                 "tool_name": name, "tool_call_id": call_id, "parameters": params, "expects_response": True}})
-        await asyncio.wait_for(collect(lambda: len(self.tool_results) == 5), 5)
+        await asyncio.wait_for(collect(lambda: len(self.tool_results) == 7), 5)
         await ws.close()
         return ws
 
@@ -174,6 +193,8 @@ async def test_outbound_call_with_odoo_context_tools_and_transcript(stack):
     # the agent got the Odoo context as dynamic variables
     variables = agent.init["dynamic_variables"]
     assert variables["customer_name"] == "Client SRL"
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}, [A-Z][a-z]+day", variables["now"]), variables["now"]
+    assert app.timezone == "Europe/Chisinau", "time zone of the agent from Odoo"
     assert variables["call_direction"] == "outbound"
     assert variables["call_purpose"] == "INV/2026/00012, 1250 MDL"
     # open invoices were loaded before the agent started: no tool call needed to talk about the debt
@@ -189,19 +210,25 @@ async def test_outbound_call_with_odoo_context_tools_and_transcript(stack):
     assert json.loads(results["t1"]["result"])["name"] == "Client SRL"
     invoices = json.loads(results["t2"]["result"])
     assert invoices["count"] == 1 and invoices["open_invoices"][0]["overdue"] is True
-    assert results["t3"] == {"type": "client_tool_result", "tool_call_id": "t3", "result": "Saved.", "is_error": False}
-    assert results["t4"]["is_error"] is False
+    assert results["t3"]["is_error"] is False and json.loads(results["t3"]["result"])["ok"] is True
+    assert results["t4"]["is_error"] is False and json.loads(results["t4"]["result"])["activity_id"] == 9
     assert results["t5"]["is_error"] is True
+    assert results["t6"]["is_error"] is False, "request_callback of an agent not updated yet still works"
+    refused = json.loads(results["t7"]["result"])
+    assert results["t7"]["is_error"] is True and refused["error"] == "due_in_past", "Odoo's refusal reaches the agent"
     await asyncio.sleep(0.2)  # transcript is saved after the socket closed
-    posts = [body for model, method, body in odoo.calls if method == "message_post"]
-    activities = [body for model, method, body in odoo.calls if method == "activity_schedule"]
-    assert all(body["ids"] == [55] for body in posts + activities), "notes go on the call record"
-    assert any("Va achita vineri" in body["body"] for body in posts)
-    assert any("Bună ziua, sun de la AKDEV." in body["body"] for body in posts), "transcript saved"
-    promise = next(body for body in activities if body.get("date_deadline") == "2026-12-05")
-    assert promise["user_id"] == 2 and promise["act_type_xmlid"] == "mail.mail_activity_data_todo"
-    callback = next(body for body in activities if body["act_type_xmlid"] == "mail.mail_activity_data_call")
-    assert "mâine" in callback["note"]
+    # the service only passes on what the agent decided, with who and which call
+    outcome = odoo.actions_called("akd_record_outcome")[0]
+    assert outcome == {"outcome": "promised_payment", "summary": "Va achita vineri", "promise_date": "2026-12-05",
+                       "partner_id": 7, "pbx_call_id": 55, "phone": "37369123456", "agent_id": "agent_1"}
+    task, callback, _past = odoo.actions_called("akd_create_task")
+    assert (task["title"], task["due"], task["kind"], task["details"]) == (
+        "Reapelați despre factură", "2026-12-05T14:00", "callback", "vrea factura nouă")
+    assert (callback["kind"], callback["due"], callback["details"]) == ("callback", False, "vrea un om; mâine")
+    transcript = odoo.actions_called("akd_log_transcript")[0]
+    assert transcript["pbx_call_id"] == 55
+    assert {"who": "agent", "text": "Bună ziua, sun de la AKDEV."} in transcript["lines"], "transcript saved"
+    assert not [c for c in odoo.calls if c[1] in ("message_post", "activity_schedule")], "no direct writes"
 
 
 async def test_inbound_unknown_number(stack):
@@ -213,9 +240,11 @@ async def test_inbound_unknown_number(stack):
     assert variables["open_invoices"] == ""
     assert json.loads(agent.tool_results["t1"]["result"])["known"] is False
     assert "not a known customer" in agent.tool_results["t2"]["result"]
-    # no call record and no partner: outcome is kept in the transcript only, nothing written
+    # no call record and no partner: Odoo keeps nothing, the agent is told how to go on
     assert agent.tool_results["t3"]["is_error"] is False
-    assert not [c for c in odoo.calls if c[1] in ("message_post", "activity_schedule")]
+    assert json.loads(agent.tool_results["t3"]["result"])["saved"] is False
+    assert json.loads(agent.tool_results["t4"]["result"])["error"] == "no_record"
+    assert odoo.actions_called("akd_create_task")[0]["partner_id"] is False
 
 
 async def test_busy_when_all_slots_taken(stack):
@@ -240,3 +269,14 @@ async def test_branch_and_no_prefetch(stack):
     await _asterisk_call(app)
     assert agent.signed_url_query["branch_id"] == "agtbrch_test"
     assert agent.init["dynamic_variables"]["open_invoices"] == ""
+
+
+async def test_odoo_without_the_actions_module(stack):
+    """akd_voice_agent not updated: calls go on, writes fail politely and the agent is told."""
+    app, odoo, agent = stack
+    odoo.actions = False
+    await app._check_odoo()
+    await _asterisk_call(app)
+    assert agent.tool_results["t4"]["is_error"] is True
+    assert "did not answer" in agent.tool_results["t4"]["result"]
+    assert json.loads(agent.tool_results["t2"]["result"])["count"] == 1, "reads still work"

@@ -19,7 +19,7 @@
     {
       "type": "client",
       "name": "record_outcome",
-      "description": "Save the result of the conversation in the CRM. Call once, before ending the call.",
+      "description": "Save the result of the conversation in the CRM. Call once, before ending the call. If the answer has ok false, follow its message.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -38,15 +38,17 @@
     },
     {
       "type": "client",
-      "name": "request_callback",
-      "description": "The customer wants a person (manager, special price, complaint, anything you cannot settle). Creates a call-back task for the salesperson.",
+      "name": "create_task",
+      "description": "Create a task for a colleague in the CRM: call the customer back at an agreed time, send a document, check something. Repeat the day and time to the customer and get a yes first. One request, one task.",
       "parameters": {
         "type": "object",
         "properties": {
-          "reason": {"type": "string", "description": "What the customer needs."},
-          "preferred_time": {"type": "string", "description": "When it suits the customer, in their words."}
+          "title": {"type": "string", "description": "Short task title in the customer's language, e.g. 'Reapelați despre factură'."},
+          "due": {"type": "string", "description": "Local time YYYY-MM-DDTHH:MM, or YYYY-MM-DD when the customer wants no exact time. Count it from {{now}}."},
+          "details": {"type": "string", "description": "What exactly the customer needs, one or two sentences."},
+          "kind": {"type": "string", "enum": ["callback", "todo"], "description": "callback: call the customer back; todo: anything else."}
         },
-        "required": ["reason"]
+        "required": ["title", "due", "kind"]
       },
       "tool_call_sound": "typing",
       "expects_response": true

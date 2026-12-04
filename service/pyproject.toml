@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "akd-voice"
-version = "0.1.0"
+version = "0.2.0"
 description = "AKDEV voice agent: Moldcell Virtual PBX (via Asterisk AudioSocket) + ElevenLabs Agents + Odoo"
 requires-python = ">=3.11"
 dependencies = [
@@ -12,6 +12,8 @@ dependencies = [
     "markupsafe>=2.1",
     "numpy>=1.26",
     "soxr>=0.3.7",
+    # time zones for {{now}}: the slim image has no system time zone database
+    "tzdata>=2024.1",
 ]
 
 [project.optional-dependencies]

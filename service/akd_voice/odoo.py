@@ -1,8 +1,10 @@
 """Odoo over the JSON-2 API (Odoo 19+): POST /json/2/<model>/<method>, bearer API key.
 
-The database runs the akd_moldcell_pbx module of the AKDEV Moldova localization:
-akd.pbx.call.akd_lookup_phone gives the partner and the purpose of a call started
-from Odoo; the call record (akd.pbx.call) has a chatter for notes and activities.
+The database runs two modules of the AKDEV Moldova localization:
+- akd_moldcell_pbx: akd.pbx.call.akd_lookup_phone gives the partner and the purpose of a
+  call started from Odoo;
+- akd_voice_agent (1.1+): akd.voice.action does what the agent decided (tasks, outcome,
+  transcript) with the rules of the company: which record, who, duplicates, calendar.
 """
 import logging
 from datetime import datetime, timedelta, timezone
@@ -91,16 +93,13 @@ class Odoo:
             limit=limit,
         )
 
-    # ------------------------------------------------------------------ writes
-    async def post_note(self, model, record_id, html):
-        return await self.call(model, "message_post", ids=[record_id], body=html, body_is_html=True,
-                               message_type="comment", subtype_xmlid="mail.mt_note")
+    # ------------------------------------------------------------------ actions (akd_voice_agent module)
+    async def action(self, method, **kwargs):
+        """A method of akd.voice.action: the rules of what a call writes live in Odoo.
 
-    async def schedule_activity(self, model, record_id, summary, note="", date_deadline=None, user_id=None,
-                                activity_xmlid="mail.mail_activity_data_todo"):
-        values = {"act_type_xmlid": activity_xmlid, "summary": summary, "note": note}
-        if date_deadline:
-            values["date_deadline"] = date_deadline
-        if user_id:
-            values["user_id"] = user_id
-        return await self.call(model, "activity_schedule", ids=[record_id], **values)
+        Answers a dict with "ok"; on a refused action also "error" and "message" for the agent.
+        """
+        return await self.call("akd.voice.action", method, **kwargs)
+
+    async def api_version(self):
+        return await self.action("akd_api_version", agent_id=self.settings.elevenlabs_agent_id)

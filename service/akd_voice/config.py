@@ -56,6 +56,8 @@ class Settings:
     pending_call_window: int = 90
     # post the transcript of each call to Odoo
     odoo_log_transcript: bool = True
+    # time zone of {{now}} ("call me in two hours"); the agent settings in Odoo override it
+    agent_timezone: str = "Europe/Chisinau"
     # load the partner's open invoices before the agent starts ({{open_invoices}} in the prompt):
     # the agent talks about debts without a tool call, which is the longest pause of a call
     prefetch_invoices: bool = True
@@ -96,6 +98,7 @@ class Settings:
             robot_pbx_login=_env("ROBOT_PBX_LOGIN", "robot"),
             pending_call_window=_int("PENDING_CALL_WINDOW", 90),
             odoo_log_transcript=_bool("ODOO_LOG_TRANSCRIPT", True),
+            agent_timezone=_env("AGENT_TIMEZONE", "Europe/Chisinau") or "Europe/Chisinau",
             prefetch_invoices=_bool("PREFETCH_INVOICES", True),
             ambience_wav=_env("AMBIENCE_WAV", "") or "",
             ambience_gain=float(_env("AMBIENCE_GAIN", "0.05")),

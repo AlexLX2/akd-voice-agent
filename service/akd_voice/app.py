@@ -15,7 +15,7 @@ from aiohttp import web
 from . import audiosocket as asock
 from .audio import load_ambience
 from .call import CallSession
-from .odoo import Odoo
+from .odoo import Odoo, OdooError
 
 _logger = logging.getLogger(__name__)
 
@@ -58,6 +58,7 @@ class App:
         self.http = None
         self.odoo = None
         self.ambience = None  # scaled samples of AMBIENCE_WAV, shared by all calls
+        self.timezone = None  # of the agent, from Odoo (akd_api_version); None: AGENT_TIMEZONE
         self.active = 0
         self._slots = asyncio.Semaphore(settings.max_calls)
         self._servers = []
@@ -66,6 +67,7 @@ class App:
         self.http = aiohttp.ClientSession()
         if self.settings.odoo_enabled:
             self.odoo = Odoo(self.http, self.settings)
+            await self._check_odoo()
         else:
             _logger.warning("ODOO_URL / ODOO_API_KEY not set: calls run without CRM data")
         if self.settings.ambience_wav:
@@ -85,6 +87,22 @@ class App:
         self._runner = runner
         _logger.info("AudioSocket on %s:%s, HTTP on %s:%s", self.settings.audiosocket_host,
                      self.settings.audiosocket_port, self.settings.http_host, self.settings.http_port)
+
+    async def _check_odoo(self):
+        """The akd_voice_agent module (1.1+) does what calls write: say clearly when it is missing.
+        Calls still run: the agent talks, reads the customer and the invoices; writes fail politely."""
+        try:
+            info = await self.odoo.api_version()
+        except OdooError as err:
+            _logger.error("Odoo: akd.voice.action not available (%s). Install or update the module "
+                          "akd_voice_agent to 1.1 or later: tasks, outcomes and transcripts are not saved "
+                          "until then.", err)
+            return
+        if not info.get("enabled", True):
+            _logger.error("Odoo: the voice agent is switched off in the AKDEV Moldova Localization settings")
+        self.timezone = info.get("timezone") or None
+        _logger.info("Odoo: voice actions v%s %s, time zone %s", info.get("version"),
+                     ", ".join(info.get("actions") or []), self.timezone or self.settings.agent_timezone)
 
     async def stop(self):
         for server in self._servers:
