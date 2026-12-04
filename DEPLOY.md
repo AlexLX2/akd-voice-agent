@@ -35,7 +35,8 @@
 git clone <repo> akd-voice-agent && cd akd-voice-agent
 cp .env.example .env && chmod 600 .env
 # заполнить .env
-python3 elevenlabs/setup_agent.py   # если агента ещё нет: создаст и напечатает ELEVENLABS_AGENT_ID для .env
+python3 elevenlabs/setup_agent.py   # если агента ещё нет: создаст и напечатает ELEVENLABS_AGENT_ID для .env;
+                                    # затем в Odoo: агент → Подключение → этот ID → Опубликовать в рабочие звонки
 docker compose build          # Asterisk собирается из исходников: 10–20 минут
 docker compose up -d
 ```

@@ -1,24 +1,23 @@
 #!/usr/bin/env python3
-"""Create or update the ElevenLabs agent of akd-voice-agent from code.
+"""Create the ElevenLabs agent of akd-voice-agent, or update the part the deployment owns.
+
+The agent's instructions, greeting, languages, model, voice, conversation and knowledge are managed
+in Odoo only (module akd_voice_agent: Voice AI > the agent > Publish). This script owns the rest:
+client tools (agent-tools.json), built-in tools, call variables, phone audio formats (pcm_8000),
+access (signed URL) and the service tier. On an existing agent it never changes what Odoo publishes.
 
 Reads ../.env (or the environment):
   ELEVENLABS_API_KEY      required
   ELEVENLABS_AGENT_ID     empty: a new agent is created and its ID printed; set: that agent is updated
   ELEVENLABS_BRANCH_ID    set: that branch of the agent is updated instead of main (empty: main, the default)
   ELEVENLABS_BASE_URL     default https://api.elevenlabs.io
-  AGENT_VOICE_ID          default rBzHJKq73L8HR9Up1tvB (Avrora AI, made with Voice Design)
-  AGENT_COMPANY_NAME      company the agent speaks for
-  AGENT_ASSISTANT         name the agent introduces itself with; default Avrora
-  AGENT_ASSISTANT_RU      the same name in Russian; default Аврора
-  AGENT_LLM               default gemini-3.5-flash-lite (fast; any LLM the agent platform offers)
-  AGENT_REASONING         default minimal: no long thinking before each answer (latency)
   AGENT_SERVICE_TIER      default standard; fast: lower latency at a higher token price
-  AGENT_TIMEZONE          default Europe/Chisinau: the agent knows today's date ("pay on Friday")
-  AGENT_STABILITY / AGENT_SIMILARITY / AGENT_SPEED   voice; defaults 0.4 / 0.8 / 1.03 (livelier than 0.5 / 0.75 / 1.0)
-  AGENT_LANGUAGE          default ro; ru and en are added with automatic language detection
-  AGENT_FIRST_MESSAGE     greeting; default in Romanian
 
-    python3 elevenlabs/setup_agent.py            # create or update
+Only when a new agent is created (Odoo replaces them at its first publication):
+  AGENT_VOICE_ID, AGENT_COMPANY_NAME, AGENT_ASSISTANT, AGENT_LLM, AGENT_REASONING, AGENT_TIMEZONE,
+  AGENT_STABILITY / AGENT_SIMILARITY / AGENT_SPEED, AGENT_TURN_EAGERNESS, AGENT_LANGUAGE, AGENT_FIRST_MESSAGE
+
+    python3 elevenlabs/setup_agent.py            # create, or update tools / variables / audio / access
     python3 elevenlabs/setup_agent.py --print    # show what would be sent, change nothing
 
 Client tools are created once as workspace tools (found again by name) and attached by ID.
@@ -34,7 +33,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TOOLS_FILE = HERE / "agent-tools.json"
-PROMPT_FILE = HERE / "prompt.md"
 
 DYNAMIC_VARIABLES = ("customer_name", "customer_known", "customer_phone", "call_direction", "call_purpose",
                      "salesperson", "open_invoices", "now")
@@ -134,63 +132,38 @@ def system_tool(name, **params):
     return {"type": "system", "name": name, "description": "", "params": {"system_tool_type": name, **params}}
 
 
-def agent_body(tool_ids):
-    company = setting("AGENT_COMPANY_NAME", "AKDEV Solutions")
-    assistant = setting("AGENT_ASSISTANT", "Avrora")
-    prompt = (PROMPT_FILE.read_text(encoding="utf-8").replace("{{company}}", company)
-              .replace("{{assistant_ru}}", setting("AGENT_ASSISTANT_RU", "Аврора"))
-              .replace("{{assistant}}", assistant))
-    language = setting("AGENT_LANGUAGE", "ro")
-    first_message = setting("AGENT_FIRST_MESSAGE", f"Bună ziua! Sunt {assistant}, asistenta virtuală a companiei {company}.")
+# Odoo (module akd_voice_agent) owns these and publishes them: this script never sends them to an existing agent
+ODOO_PROMPT_KEYS = ("prompt", "llm", "temperature", "reasoning_effort", "timezone", "knowledge_base", "rag")
+# placeholder until Odoo publishes the real prompt (Voice AI > agent > Publish to live calls)
+PROMPT_PLACEHOLDER = ("The instructions of this agent are managed in Odoo (Voice AI > the agent > Publish). "
+                      "If you read this, the agent was not published from Odoo yet: say that the line is being "
+                      "set up and end the call politely.")
+
+
+def deployment_config(tool_ids, current_prompt=None):
+    """What the deployment owns: tools, call variables, phone audio formats, speech recognition, access.
+
+    ``current_prompt``: the agent's prompt object as read; the parts Odoo owns are sent back unchanged,
+    so this never overwrites the prompt, the model or the knowledge published from Odoo.
+    """
+    prompt = {key: current_prompt[key] for key in ODOO_PROMPT_KEYS if key in (current_prompt or {})}
+    prompt.update({
+        "service_tier": setting("AGENT_SERVICE_TIER", "standard"),
+        "tool_ids": tool_ids,
+        "built_in_tools": {
+            "end_call": system_tool("end_call"),
+            "language_detection": system_tool("language_detection"),
+        },
+    })
     return {
-        "name": setting("AGENT_NAME", f"{company} voice agent"),
-        "tags": ["akd-voice-agent"],
         "conversation_config": {
             "agent": {
-                "first_message": first_message,
-                "language": language,
                 "dynamic_variables": {"dynamic_variable_placeholders": {name: "" for name in DYNAMIC_VARIABLES}},
-                "prompt": {
-                    "prompt": prompt,
-                    "llm": setting("AGENT_LLM", "claude-haiku-5-5"),
-                    "reasoning_effort": setting("AGENT_REASONING", "none"),
-                    "service_tier": setting("AGENT_SERVICE_TIER", "standard"),
-                    "timezone": setting("AGENT_TIMEZONE", "Europe/Chisinau"),
-                    "temperature": 0.3,
-                    "tool_ids": tool_ids,
-                    "built_in_tools": {
-                        "end_call": system_tool("end_call"),
-                        "language_detection": system_tool("language_detection"),
-                    },
-                },
+                "prompt": prompt,
             },
             # phone line: 8 kHz both ways, no resampling in the service (see AGENT.md)
             "asr": {"user_input_audio_format": "pcm_8000"},
-            "tts": {
-                "voice_id": setting("AGENT_VOICE_ID", "rBzHJKq73L8HR9Up1tvB"),
-                "model_id": setting("AGENT_TTS_MODEL", "eleven_flash_v2_5"),
-                "agent_output_audio_format": "pcm_8000",
-                "stability": float(setting("AGENT_STABILITY", "0.4")),
-                "similarity_boost": float(setting("AGENT_SIMILARITY", "0.8")),
-                "speed": float(setting("AGENT_SPEED", "1.03")),
-            },
-            "turn": {
-                # starts the answer during the caller's pause, before the turn is certain (latency)
-                "speculative_turn": True,
-                # "eager" answers sooner but may cut off a caller who pauses mid-sentence; "normal" waits longer
-                "turn_eagerness": setting("AGENT_TURN_EAGERNESS", "eager"),
-                "soft_timeout_config": {
-                    "timeout_seconds": 1.5,
-                    "message": FILLERS[0],
-                    "additional_soft_timeout_messages": list(FILLERS[1:]),
-                    "max_soft_timeouts_per_generation": len(FILLERS),  # the API keeps one per filler
-                    "randomize_fillers": True,
-                    "pause_after_filler": True,
-                    "disable_until_first_user_message": True,
-                },
-                "interruption_ignore_terms": list(BACKCHANNEL),
-            },
-            "language_presets": {lang: {"overrides": {}} for lang in EXTRA_LANGUAGES if lang != language},
+            "tts": {"agent_output_audio_format": "pcm_8000"},
         },
         "platform_settings": {
             # private agent: the service connects with a signed URL
@@ -201,25 +174,79 @@ def agent_body(tool_ids):
     }
 
 
+def new_agent_body(tool_ids):
+    """A new agent: the deployment part plus starting values Odoo replaces at the first publication."""
+    company = setting("AGENT_COMPANY_NAME", "AKDEV Solutions")
+    assistant = setting("AGENT_ASSISTANT", "Avrora")
+    language = setting("AGENT_LANGUAGE", "ro")
+    body = deployment_config(tool_ids)
+    config = body["conversation_config"]
+    config["agent"].update({
+        "first_message": setting("AGENT_FIRST_MESSAGE",
+                                 f"Bună ziua! Sunt {assistant}, asistenta virtuală a companiei {company}."),
+        "language": language,
+    })
+    config["agent"]["prompt"].update({
+        "prompt": PROMPT_PLACEHOLDER,
+        "llm": setting("AGENT_LLM", "claude-haiku-5-5"),
+        "reasoning_effort": setting("AGENT_REASONING", "none"),
+        "timezone": setting("AGENT_TIMEZONE", "Europe/Chisinau"),
+        "temperature": 0.3,
+    })
+    config["tts"].update({
+        "voice_id": setting("AGENT_VOICE_ID", "rBzHJKq73L8HR9Up1tvB"),
+        "model_id": setting("AGENT_TTS_MODEL", "eleven_flash_v2_5"),
+        "stability": float(setting("AGENT_STABILITY", "0.4")),
+        "similarity_boost": float(setting("AGENT_SIMILARITY", "0.8")),
+        "speed": float(setting("AGENT_SPEED", "1.03")),
+    })
+    config["turn"] = {
+        # starts the answer during the caller's pause, before the turn is certain (latency)
+        "speculative_turn": True,
+        # "eager" answers sooner but may cut off a caller who pauses mid-sentence; "normal" waits longer
+        "turn_eagerness": setting("AGENT_TURN_EAGERNESS", "eager"),
+        "soft_timeout_config": {
+            "timeout_seconds": 1.5,
+            "message": FILLERS[0],
+            "additional_soft_timeout_messages": list(FILLERS[1:]),
+            "max_soft_timeouts_per_generation": len(FILLERS),  # the API keeps one per filler
+            "randomize_fillers": True,
+            "pause_after_filler": True,
+            "disable_until_first_user_message": True,
+        },
+        "interruption_ignore_terms": list(BACKCHANNEL),
+    }
+    config["language_presets"] = {lang: {"overrides": {}} for lang in EXTRA_LANGUAGES if lang != language}
+    body.update({"name": setting("AGENT_NAME", f"{company} voice agent"), "tags": ["akd-voice-agent"]})
+    return body
+
+
 def main():
     load_env()
     dry_run = "--print" in sys.argv
     if dry_run:
-        print(json.dumps({"tools": tool_configs(), "agent": agent_body(["<tool ids>"])}, ensure_ascii=False, indent=2))
+        print(json.dumps({"tools": tool_configs(), "update": deployment_config(["<tool ids>"], {"prompt": "<from Odoo>"}),
+                          "create": new_agent_body(["<tool ids>"])}, ensure_ascii=False, indent=2))
         return
     key = setting("ELEVENLABS_API_KEY")
     if not key:
         raise SystemExit("ELEVENLABS_API_KEY is not set (.env)")
     api = Api(setting("ELEVENLABS_BASE_URL", "https://api.elevenlabs.io"), key)
-    body = agent_body(sync_tools(api))
+    tool_ids = sync_tools(api)
     agent_id = setting("ELEVENLABS_AGENT_ID")
     branch_id = setting("ELEVENLABS_BRANCH_ID")
+    query = {"branch_id": branch_id} if branch_id else None
     if agent_id:
-        api("PATCH", f"/v1/convai/agents/{agent_id}", body, query={"branch_id": branch_id} if branch_id else None)
-        print(f"agent {agent_id}{' branch ' + branch_id if branch_id else ''}: updated")
+        current = api("GET", f"/v1/convai/agents/{agent_id}", query=query)
+        current_prompt = ((current.get("conversation_config") or {}).get("agent") or {}).get("prompt") or {}
+        api("PATCH", f"/v1/convai/agents/{agent_id}", deployment_config(tool_ids, current_prompt), query=query)
+        print(f"agent {agent_id}{' branch ' + branch_id if branch_id else ''}: tools, variables, audio and access "
+              f"updated; prompt, model, voice and knowledge left as published from Odoo")
     else:
-        agent_id = api("POST", "/v1/convai/agents/create", body)["agent_id"]
-        print(f"agent created: {agent_id}\nput it into .env: ELEVENLABS_AGENT_ID={agent_id}")
+        agent_id = api("POST", "/v1/convai/agents/create", new_agent_body(tool_ids))["agent_id"]
+        print(f"agent created: {agent_id}\nput it into .env: ELEVENLABS_AGENT_ID={agent_id}\n"
+              f"then in Odoo: Voice AI > Agents > the agent, tab Connection: this ID; Publish to live calls "
+              f"(until then the agent has a placeholder prompt)")
 
 
 if __name__ == "__main__":
