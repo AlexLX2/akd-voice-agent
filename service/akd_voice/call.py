@@ -96,10 +96,20 @@ class CallSession(Handlers):
                  if summary else "not measured")
 
     def _overrides(self):
+        """Start in the customer's language (from the Odoo contact), only if the agent speaks it.
+
+        The agent's languages come from Odoo (akd_api_version); without them the agent's own language
+        is kept: a contact left on the default English must not turn a Romanian/Russian line English."""
         lang = self.ctx.language_code()
-        if self.settings.elevenlabs_language_override and lang:
-            return {"agent": {"language": lang}}
-        return None
+        if not (self.settings.elevenlabs_language_override and lang):
+            return None
+        languages = getattr(self.app, "languages", None) or set()
+        if lang not in languages:
+            if languages:
+                self.log(logging.INFO, "language %s of the customer is not one of the agent's (%s): kept",
+                         lang, ", ".join(sorted(languages)))
+            return None
+        return {"agent": {"language": lang}}
 
     async def _uplink(self):
         """Caller audio to the agent until the caller hangs up."""

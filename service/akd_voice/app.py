@@ -59,6 +59,7 @@ class App:
         self.odoo = None
         self.ambience = None  # scaled samples of AMBIENCE_WAV, shared by all calls
         self.timezone = None  # of the agent, from Odoo (akd_api_version); None: AGENT_TIMEZONE
+        self.languages = set()  # languages of the agent, from Odoo: the only ones a call may start in
         self.active = 0
         self._slots = asyncio.Semaphore(settings.max_calls)
         self._servers = []
@@ -101,6 +102,10 @@ class App:
         if not info.get("enabled", True):
             _logger.error("Odoo: the voice agent is switched off in the AKDEV Moldova Localization settings")
         self.timezone = info.get("timezone") or None
+        self.languages = set(info.get("languages") or [])
+        if self.settings.elevenlabs_language_override and not self.languages:
+            _logger.warning("Odoo does not report the agent's languages (akd_voice_agent older than 1.3): "
+                            "calls start in the agent's own language")
         _logger.info("Odoo: voice actions v%s, tools passed on to Odoo: %s, time zone %s", info.get("version"),
                      ", ".join(sorted(self.odoo.passed_on)) or "-", self.timezone or self.settings.agent_timezone)
         if not self.odoo.passed_on:

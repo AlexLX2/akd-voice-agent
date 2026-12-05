@@ -62,7 +62,8 @@ class FakeOdoo:
                 return web.json_response({"message": "akd.voice.action not found"}, status=404)
             if method == "akd_api_version":
                 return web.json_response({"version": 2, "actions": ["akd_create_task"], "tools": self.tools,
-                                          "enabled": True, "timezone": "Europe/Chisinau"})
+                                          "enabled": True, "timezone": "Europe/Chisinau",
+                                          "languages": ["ro", "ru"]})
             if not body.get("partner_id") and not body.get("pbx_call_id"):
                 if method == "akd_create_task":
                     return web.json_response({"ok": False, "error": "no_record", "message": "No customer."})
@@ -316,3 +317,21 @@ def test_next_days_name_the_right_dates():
         text = CallContext(timezone="Europe/Chisinau").now_text()
     assert text.startswith("2026-12-05 07:40, Saturday. Next days: Sunday 2026-12-06, Monday 2026-12-07,")
     assert "Monday 2026-12-14" in text and text.index("Monday 2026-12-07") < text.index("Monday 2026-12-14")
+
+
+def test_call_starts_in_customer_language_only_if_the_agent_speaks_it():
+    """Override from the contact's language: ru on an ro/ru agent, never en (the Odoo default)."""
+    from types import SimpleNamespace
+    from akd_voice.call import CallSession
+
+    def session(lang, languages):
+        call = CallSession.__new__(CallSession)
+        call.app = SimpleNamespace(languages=set(languages))
+        call.settings = SimpleNamespace(elevenlabs_language_override=True)
+        call.ctx = CallContext(lang=lang)
+        call.log = lambda *args: None
+        return call
+
+    assert session("ru_RU", {"ro", "ru"})._overrides() == {"agent": {"language": "ru"}}
+    assert session("en_US", {"ro", "ru"})._overrides() is None, "English contact: the line stays Romanian"
+    assert session("ru_RU", set())._overrides() is None, "languages unknown (old module): no override"
