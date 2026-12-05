@@ -7,11 +7,14 @@ The database runs two modules of the AKDEV Moldova localization:
   transcript) with the rules of the company: which record, who, duplicates, calendar.
 """
 import logging
+import time
 from datetime import datetime, timedelta, timezone
 
 import aiohttp
 
 _logger = logging.getLogger(__name__)
+
+RECHECK_SECS = 60  # how often an unknown tool name makes the service ask Odoo for its tools again
 
 
 class OdooError(Exception):
@@ -23,6 +26,8 @@ class Odoo:
         self.http = session
         self.settings = settings
         self.base = settings.odoo_url
+        self.passed_on = set()  # tools Odoo handles (akd_api_version)
+        self._checked = float("-inf")
 
     async def call(self, model, method, ids=None, **kwargs):
         body = dict(kwargs)
@@ -102,4 +107,22 @@ class Odoo:
         return await self.call("akd.voice.action", method, **kwargs)
 
     async def api_version(self):
-        return await self.action("akd_api_version", agent_id=self.settings.elevenlabs_agent_id)
+        info = await self.action("akd_api_version", agent_id=self.settings.elevenlabs_agent_id)
+        self.passed_on = set(info.get("tools") or [])
+        self._checked = time.monotonic()
+        return info
+
+    async def passes_on(self, name):
+        """True when Odoo handles the tool ``name`` (method akd_<name> of akd.voice.action).
+
+        The list comes from akd_api_version at start; a name not in it is looked up again (at most once a
+        minute), so a tool added and published in Odoo works without restarting the service."""
+        if name in self.passed_on:
+            return True
+        if time.monotonic() - self._checked > RECHECK_SECS:
+            try:
+                await self.api_version()
+            except OdooError as err:
+                _logger.warning("Odoo: tools not checked: %s", err)
+                self._checked = time.monotonic()
+        return name in self.passed_on

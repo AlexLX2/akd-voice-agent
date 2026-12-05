@@ -11,6 +11,8 @@ import pytest
 from aiohttp import web
 
 from akd_voice import audiosocket as asock
+from akd_voice.context import CallContext
+from akd_voice.tools import Tools
 from akd_voice.app import App
 from akd_voice.config import Settings
 
@@ -26,7 +28,8 @@ class FakeOdoo:
         self.calls = []
         self.pending = pending
         self.known = known
-        self.actions = True  # akd_voice_agent 1.1 installed
+        self.actions = True  # akd_voice_agent 1.2 installed
+        self.tools = ["record_outcome", "create_task"]  # tools Odoo handles
 
     def actions_called(self, method):
         return [body for model, name, body in self.calls if (model, name) == ("akd.voice.action", method)]
@@ -58,8 +61,8 @@ class FakeOdoo:
             if not self.actions:
                 return web.json_response({"message": "akd.voice.action not found"}, status=404)
             if method == "akd_api_version":
-                return web.json_response({"version": 1, "actions": ["akd_create_task"], "enabled": True,
-                                          "timezone": "Europe/Chisinau"})
+                return web.json_response({"version": 2, "actions": ["akd_create_task"], "tools": self.tools,
+                                          "enabled": True, "timezone": "Europe/Chisinau"})
             if not body.get("partner_id") and not body.get("pbx_call_id"):
                 if method == "akd_create_task":
                     return web.json_response({"ok": False, "error": "no_record", "message": "No customer."})
@@ -213,7 +216,8 @@ async def test_outbound_call_with_odoo_context_tools_and_transcript(stack):
     assert results["t3"]["is_error"] is False and json.loads(results["t3"]["result"])["ok"] is True
     assert results["t4"]["is_error"] is False and json.loads(results["t4"]["result"])["activity_id"] == 9
     assert results["t5"]["is_error"] is True
-    assert results["t6"]["is_error"] is False, "request_callback of an agent not updated yet still works"
+    assert results["t6"]["is_error"] is True and "Unknown tool" in results["t6"]["result"], \
+        "a tool Odoo does not declare is not passed on"
     refused = json.loads(results["t7"]["result"])
     assert results["t7"]["is_error"] is True and refused["error"] == "due_in_past", "Odoo's refusal reaches the agent"
     await asyncio.sleep(0.2)  # transcript is saved after the socket closed
@@ -221,10 +225,11 @@ async def test_outbound_call_with_odoo_context_tools_and_transcript(stack):
     outcome = odoo.actions_called("akd_record_outcome")[0]
     assert outcome == {"outcome": "promised_payment", "summary": "Va achita vineri", "promise_date": "2026-12-05",
                        "partner_id": 7, "pbx_call_id": 55, "phone": "37369123456", "agent_id": "agent_1"}
-    task, callback, _past = odoo.actions_called("akd_create_task")
-    assert (task["title"], task["due"], task["kind"], task["details"]) == (
-        "Reapelați despre factură", "2026-12-05T14:00", "callback", "vrea factura nouă")
-    assert (callback["kind"], callback["due"], callback["details"]) == ("callback", False, "vrea un om; mâine")
+    task, _past = odoo.actions_called("akd_create_task")
+    assert task == {"title": "Reapelați despre factură", "due": "2026-12-05T14:00", "details": "vrea factura nouă",
+                    "kind": "callback", "partner_id": 7, "pbx_call_id": 55, "phone": "37369123456",
+                    "agent_id": "agent_1"}, "parameters of the agent passed on as they are"
+    assert not odoo.actions_called("akd_request_callback")
     transcript = odoo.actions_called("akd_log_transcript")[0]
     assert transcript["pbx_call_id"] == 55
     assert {"who": "agent", "text": "Bună ziua, sun de la AKDEV."} in transcript["lines"], "transcript saved"
@@ -280,3 +285,16 @@ async def test_odoo_without_the_actions_module(stack):
     assert agent.tool_results["t4"]["is_error"] is True
     assert "did not answer" in agent.tool_results["t4"]["result"]
     assert json.loads(agent.tool_results["t2"]["result"])["count"] == 1, "reads still work"
+
+
+async def test_tool_added_in_odoo_works_without_restart(stack):
+    """A new tool published from Odoo: the service asks Odoo again and passes it on."""
+    app, odoo, agent = stack
+    odoo.tools = ["record_outcome", "create_task", "send_act"]
+    app.odoo._checked = float("-inf")  # the minute since the last check has passed
+    tools = Tools(app.odoo, CallContext(uuid="x", partner_id=7, agent_id="agent_1"))
+    text, is_error = await tools("send_act", {"period": "2026"})
+    assert is_error is False and json.loads(text)["ok"] is True
+    assert odoo.actions_called("akd_send_act")[0]["period"] == "2026"
+    text, is_error = await tools("drop_database", {})
+    assert is_error is True and "Unknown tool" in text

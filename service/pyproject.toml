@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "akd-voice"
-version = "0.2.0"
+version = "0.3.0"
 description = "AKDEV voice agent: Moldcell Virtual PBX (via Asterisk AudioSocket) + ElevenLabs Agents + Odoo"
 requires-python = ">=3.11"
 dependencies = [

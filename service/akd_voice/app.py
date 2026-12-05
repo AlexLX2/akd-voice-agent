@@ -95,14 +95,16 @@ class App:
             info = await self.odoo.api_version()
         except OdooError as err:
             _logger.error("Odoo: akd.voice.action not available (%s). Install or update the module "
-                          "akd_voice_agent to 1.1 or later: tasks, outcomes and transcripts are not saved "
+                          "akd_voice_agent to 1.2 or later: tasks, outcomes and transcripts are not saved "
                           "until then.", err)
             return
         if not info.get("enabled", True):
             _logger.error("Odoo: the voice agent is switched off in the AKDEV Moldova Localization settings")
         self.timezone = info.get("timezone") or None
-        _logger.info("Odoo: voice actions v%s %s, time zone %s", info.get("version"),
-                     ", ".join(info.get("actions") or []), self.timezone or self.settings.agent_timezone)
+        _logger.info("Odoo: voice actions v%s, tools passed on to Odoo: %s, time zone %s", info.get("version"),
+                     ", ".join(sorted(self.odoo.passed_on)) or "-", self.timezone or self.settings.agent_timezone)
+        if not self.odoo.passed_on:
+            _logger.error("Odoo: no tools to pass on: update the module akd_voice_agent to 1.2 or later")
 
     async def stop(self):
         for server in self._servers:

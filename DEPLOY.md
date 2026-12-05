@@ -25,8 +25,8 @@
 | `PBX_DOMAIN` | адрес АТС из кабинета Moldcell, без `https://` |
 | `SIP_USER`, `SIP_PASSWORD` | сотрудник-робот в АТС: логин SIP-адреса до `@` и SIP-пароль |
 | `PUBLIC_IP` | публичный IPv4 сервера |
-| `ELEVENLABS_API_KEY`, `ELEVENLABS_AGENT_ID` | кабинет ElevenLabs; агент настроен по `elevenlabs/AGENT.md` |
-| `ODOO_URL`, `ODOO_DB`, `ODOO_API_KEY` | Odoo 19/20 с `akd_moldcell_pbx` и `akd_voice_agent` 1.1+; API-ключ технического пользователя (его язык — язык заметок и задач) |
+| `ELEVENLABS_API_KEY`, `ELEVENLABS_AGENT_ID` | ключ из кабинета ElevenLabs; ID агента — из Odoo (Голосовой ИИ → агент: публикация без ID создаёт агента), см. `elevenlabs/AGENT.md` |
+| `ODOO_URL`, `ODOO_DB`, `ODOO_API_KEY` | Odoo 19/20 с `akd_moldcell_pbx` и `akd_voice_agent` 1.2+; API-ключ технического пользователя (его язык — язык заметок и задач) |
 | `ROBOT_PBX_LOGIN` | логин робота в Odoo: Контакты → Настройка → PBX employees (галка Robot) |
 
 ## 3. Установка
@@ -35,8 +35,7 @@
 git clone <repo> akd-voice-agent && cd akd-voice-agent
 cp .env.example .env && chmod 600 .env
 # заполнить .env
-python3 elevenlabs/setup_agent.py   # если агента ещё нет: создаст и напечатает ELEVENLABS_AGENT_ID для .env;
-                                    # затем в Odoo: агент → Подключение → этот ID → Опубликовать в рабочие звонки
+# агент: в Odoo → Голосовой ИИ → агент → Опубликовать в рабочие звонки (без ID — создаст), его ID в .env
 docker compose build          # Asterisk собирается из исходников: 10–20 минут
 docker compose up -d
 ```
@@ -70,7 +69,7 @@ docker compose logs --tail 50 voice
 | Звонок соединяется, тишина в одну сторону | RTP-порты закрыты или неверный `PUBLIC_IP`; `docker compose exec asterisk asterisk -rx "rtp set debug on"` |
 | Агент молчит, в логе `agent not reachable` | ключ/ID ElevenLabs, исходящий HTTPS |
 | `Odoo context not loaded` | `ODOO_URL`, `ODOO_DB`, ключ; модуль `akd_moldcell_pbx` установлен и включён |
-| `akd.voice.action not available` при старте | модуль `akd_voice_agent` не установлен или старше 1.1: задачи, итоги и расшифровки не сохраняются |
+| `akd.voice.action not available` при старте | модуль `akd_voice_agent` не установлен или старше 1.2: задачи, итоги и расшифровки не сохраняются |
 | Агент говорит «коллега перезвонит», задачи нет | в логе `akd_create_task refused: no_assignee`: у клиента нет менеджера и в агенте Odoo не задано «Задачи без менеджера» |
 | Звук «ускоренный» или с треском | формат аудио агента не совпадает: смотрите строку `audio in … out …` в логе |
 
