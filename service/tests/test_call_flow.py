@@ -30,6 +30,7 @@ class FakeOdoo:
         self.known = known
         self.actions = True  # akd_voice_agent 1.2 installed
         self.tools = ["record_outcome", "create_task"]  # tools Odoo handles
+        self.caller_lang = None  # akd_voice_agent before 1.5: Odoo does not remember languages
 
     def actions_called(self, method):
         return [body for model, name, body in self.calls if (model, name) == ("akd.voice.action", method)]
@@ -61,9 +62,12 @@ class FakeOdoo:
             if not self.actions:
                 return web.json_response({"message": "akd.voice.action not found"}, status=404)
             if method == "akd_api_version":
-                return web.json_response({"version": 2, "actions": ["akd_create_task"], "tools": self.tools,
+                return web.json_response({"version": 3, "actions": ["akd_create_task"], "tools": self.tools,
                                           "enabled": True, "timezone": "Europe/Chisinau",
-                                          "languages": ["ro", "ru"]})
+                                          "languages": ["ro", "ru"],
+                                          "caller_language": self.caller_lang is not None})
+            if method == "akd_caller_language":
+                return web.json_response({"ok": True, "lang": self.caller_lang or ""})
             if not body.get("partner_id") and not body.get("pbx_call_id"):
                 if method == "akd_create_task":
                     return web.json_response({"ok": False, "error": "no_record", "message": "No customer."})
@@ -335,3 +339,31 @@ def test_call_starts_in_customer_language_only_if_the_agent_speaks_it():
     assert session("ru_RU", {"ro", "ru"})._overrides() == {"agent": {"language": "ru"}}
     assert session("en_US", {"ro", "ru"})._overrides() is None, "English contact: the line stays Romanian"
     assert session("ru_RU", set())._overrides() is None, "languages unknown (old module): no override"
+
+
+def test_call_starts_in_the_language_the_number_spoke_last_time():
+    """No contact, or a contact on the database default: the language of the last call wins."""
+    from types import SimpleNamespace
+    from akd_voice.call import CallSession
+
+    def session(lang, spoken):
+        call = CallSession.__new__(CallSession)
+        call.app = SimpleNamespace(languages={"ro", "ru"})
+        call.settings = SimpleNamespace(elevenlabs_language_override=True)
+        call.ctx = CallContext(lang=lang, spoken_lang=spoken)
+        call.log = lambda *args: None
+        return call
+
+    assert session("", "ru")._overrides() == {"agent": {"language": "ru"}}, "unknown number spoke Russian"
+    assert session("ro_RO", "ru")._overrides() == {"agent": {"language": "ru"}}, "spoken beats the contact"
+    assert session("ru_RU", "")._overrides() == {"agent": {"language": "ru"}}, "contact when never heard"
+    assert session("en_US", "en")._overrides() is None, "not a language of the agent"
+
+
+async def test_unknown_number_gets_its_last_language_from_odoo(stack):
+    app, odoo, agent = stack
+    odoo.known = False
+    odoo.caller_lang = "ru"
+    await app.odoo.api_version()
+    await _asterisk_call(app, caller="37360000000")
+    assert odoo.actions_called("akd_caller_language")[0]["phone"].endswith("60000000")

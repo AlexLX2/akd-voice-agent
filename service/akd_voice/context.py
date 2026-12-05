@@ -31,6 +31,7 @@ class CallContext:
     partner_id: int = 0
     partner_name: str = ""
     lang: str = ""
+    spoken_lang: str = ""  # language the number spoke in its last call with the agent ("ru"), from Odoo
     salesperson_name: str = ""
     pbx_call_id: int = 0      # akd.pbx.call record, when known
     purpose: str = ""
@@ -85,6 +86,10 @@ class CallContext:
         """"ro_RO" -> "ro" for the ElevenLabs language override."""
         return (self.lang or "").split("_")[0] or ""
 
+    def language_codes(self):
+        """Languages to start the call in, best first: the one spoken last time, then the contact's."""
+        return [code for code in dict.fromkeys((self.spoken_lang, self.language_code())) if code]
+
 
 def _apply_lookup(ctx, info):
     if not info or not info.get("found"):
@@ -124,4 +129,8 @@ async def _resolve(odoo, ctx):
             ctx.phone = robot_call.get("phone") or ctx.caller
             info = await odoo.lookup_phone(ctx.phone)
     _apply_lookup(ctx, info)
+    if phone_key(ctx.phone):
+        # what the number really spoke last time: better than the contact's language, which is
+        # often the database default for everyone
+        ctx.spoken_lang = await odoo.language_of(ctx.phone)
     return ctx

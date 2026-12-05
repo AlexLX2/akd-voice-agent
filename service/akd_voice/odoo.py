@@ -27,6 +27,7 @@ class Odoo:
         self.settings = settings
         self.base = settings.odoo_url
         self.passed_on = set()  # tools Odoo handles (akd_api_version)
+        self.caller_language = False  # Odoo remembers the language a number spoke (akd_voice_agent 1.5)
         self._checked = float("-inf")
 
     async def call(self, model, method, ids=None, **kwargs):
@@ -109,8 +110,16 @@ class Odoo:
     async def api_version(self):
         info = await self.action("akd_api_version", agent_id=self.settings.elevenlabs_agent_id)
         self.passed_on = set(info.get("tools") or [])
+        self.caller_language = bool(info.get("caller_language"))
         self._checked = time.monotonic()
         return info
+
+    async def language_of(self, phone):
+        """Language this number spoke last time ("ru"), "" if Odoo does not know it."""
+        if not self.caller_language:
+            return ""
+        answer = await self.action("akd_caller_language", phone=phone)
+        return (answer or {}).get("lang") or ""
 
     async def passes_on(self, name):
         """True when Odoo handles the tool ``name`` (method akd_<name> of akd.voice.action).

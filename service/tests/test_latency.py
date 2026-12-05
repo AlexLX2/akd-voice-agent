@@ -53,3 +53,31 @@ def test_summary():
         clock.t = reply
         m.agent_audio()
     assert m.summary() == {"turns": 3, "median_ms": 1200, "max_ms": 2500}
+
+
+def _tone(rms):
+    return struct.pack("<h", rms) * 160
+
+
+def test_noisy_line_is_not_speech():
+    """A GSM line hisses above the fixed threshold: the end of speech is found above the line's noise."""
+    clock = Clock()
+    m = LatencyMeter(clock)
+    noise, voice = _tone(600), _tone(6000)
+    for i in range(150):                 # 3 s of hiss before the caller speaks
+        clock.t = i * 0.02
+        m.caller_audio(noise)
+    for i in range(50):                  # 1 s of speech, until 4.0
+        clock.t = 3.0 + i * 0.02
+        m.caller_audio(voice)
+    for i in range(25):                  # hiss again while the agent prepares the answer
+        clock.t = 4.0 + i * 0.02
+        m.caller_audio(noise)
+    clock.t = 4.5
+    assert round(m.agent_audio(), 2) == 0.52, "from the end of speech, not from the last hiss frame"
+
+
+def test_quiet_line_keeps_the_fixed_threshold():
+    m = LatencyMeter(Clock())
+    m.caller_audio(QUIET)
+    assert m.threshold() == 330
