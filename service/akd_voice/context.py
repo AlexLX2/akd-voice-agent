@@ -3,7 +3,7 @@ import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .odoo import OdooError
@@ -53,13 +53,19 @@ class CallContext:
             "now": self.now_text(),
         }
 
-    def now_text(self):
-        """Local date, time and weekday for the prompt: "2026-12-04 21:40, Friday"."""
+    def now_text(self, days=14):
+        """Local date, time and weekday, then the dates of the next days, for the prompt:
+        "2026-12-05 07:40, Saturday. Next days: Sunday 2026-12-06, Monday 2026-12-07, ...".
+
+        The model reads "Monday" off this list instead of counting dates itself (it got "Monday"
+        a week wrong when it counted)."""
         try:
             zone = ZoneInfo(self.timezone or "UTC")
         except (ZoneInfoNotFoundError, ValueError):
             zone = ZoneInfo("UTC")
-        return datetime.now(zone).strftime("%Y-%m-%d %H:%M, %A")
+        now = datetime.now(zone)
+        upcoming = ", ".join((now + timedelta(days=n)).strftime("%A %Y-%m-%d") for n in range(1, days + 1))
+        return f"{now:%Y-%m-%d %H:%M, %A}. Next days: {upcoming}"
 
     def odoo_refs(self):
         """Who and which call, for the akd.voice.action methods; Odoo picks the record from them."""

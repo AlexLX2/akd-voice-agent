@@ -196,7 +196,8 @@ async def test_outbound_call_with_odoo_context_tools_and_transcript(stack):
     # the agent got the Odoo context as dynamic variables
     variables = agent.init["dynamic_variables"]
     assert variables["customer_name"] == "Client SRL"
-    assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}, [A-Z][a-z]+day", variables["now"]), variables["now"]
+    assert re.match(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}, [A-Z][a-z]+day\. Next days: ", variables["now"]), variables["now"]
+    assert variables["now"].count("day 20") == 14, "two weeks of dates: the agent reads Monday off the list"
     assert app.timezone == "Europe/Chisinau", "time zone of the agent from Odoo"
     assert variables["call_direction"] == "outbound"
     assert variables["call_purpose"] == "INV/2026/00012, 1250 MDL"
@@ -298,3 +299,20 @@ async def test_tool_added_in_odoo_works_without_restart(stack):
     assert odoo.actions_called("akd_send_act")[0]["period"] == "2026"
     text, is_error = await tools("drop_database", {})
     assert is_error is True and "Unknown tool" in text
+
+
+def test_next_days_name_the_right_dates():
+    """Saturday 5 December 2026: the next Monday is the 7th, not the 14th."""
+    from datetime import datetime as real
+    from unittest.mock import patch
+    import akd_voice.context as context_module
+
+    class Frozen(real):
+        @classmethod
+        def now(cls, tz=None):
+            return real(2026, 12, 5, 7, 40, tzinfo=tz)
+
+    with patch.object(context_module, "datetime", Frozen):
+        text = CallContext(timezone="Europe/Chisinau").now_text()
+    assert text.startswith("2026-12-05 07:40, Saturday. Next days: Sunday 2026-12-06, Monday 2026-12-07,")
+    assert "Monday 2026-12-14" in text and text.index("Monday 2026-12-07") < text.index("Monday 2026-12-14")
