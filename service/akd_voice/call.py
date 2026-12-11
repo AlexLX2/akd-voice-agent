@@ -1,6 +1,7 @@
 """One phone call: Asterisk AudioSocket <-> ElevenLabs agent, with Odoo context and tools."""
 import asyncio
 import logging
+import random
 
 from . import audiosocket as asock
 from .audio import AmbienceLoop, Converter
@@ -62,7 +63,7 @@ class CallSession(Handlers):
             await self.conversation.open(await signed_url)
             if invoices:
                 await invoices
-            await self.conversation.start(self.ctx.dynamic_variables(), self._overrides())
+            await self.conversation.start(self._variables(), self._overrides())
         except Exception as err:
             self.log(logging.ERROR, "agent not reachable: %s", err)
             for task in (signed_url, invoices):
@@ -139,6 +140,15 @@ class CallSession(Handlers):
         self.ctx.remember_call(answer)
         if not answer.get("ok"):
             self.log(logging.ERROR, "call back refused by Odoo: %s", answer.get("message") or answer.get("error"))
+
+    def _variables(self):
+        """Variables of the conversation; {{filler}}: the agent says one filler per answer, and each call
+        gets one of the sounds set in Odoo (without it the agent's first sound)."""
+        variables = self.ctx.dynamic_variables()
+        fillers = getattr(self.app, "fillers", None)
+        if fillers:
+            variables["filler"] = random.choice(fillers)
+        return variables
 
     def _overrides(self):
         """Start in the customer's language, only if the agent speaks it: the language the number spoke

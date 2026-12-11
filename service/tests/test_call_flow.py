@@ -31,6 +31,7 @@ class FakeOdoo:
         self.actions = True  # akd_voice_agent 1.2 installed
         self.tools = ["record_outcome", "create_task"]  # tools Odoo handles
         self.caller_lang = None  # akd_voice_agent before 1.5: Odoo does not remember languages
+        self.fillers = None  # akd_voice_agent before 1.5.8: no {{filler}}
 
     def actions_called(self, method):
         return [body for model, name, body in self.calls if (model, name) == ("akd.voice.action", method)]
@@ -65,7 +66,8 @@ class FakeOdoo:
                 return web.json_response({"version": 3, "actions": ["akd_create_task"], "tools": self.tools,
                                           "enabled": True, "timezone": "Europe/Chisinau",
                                           "languages": ["ro", "ru"],
-                                          "caller_language": self.caller_lang is not None})
+                                          "caller_language": self.caller_lang is not None,
+                                          **({"fillers": self.fillers} if self.fillers is not None else {})})
             if method == "akd_caller_language":
                 return web.json_response({"ok": True, "lang": self.caller_lang or ""})
             if not body.get("partner_id") and not body.get("pbx_call_id"):
@@ -434,3 +436,16 @@ def test_language_of_the_conversation():
     assert language_of(["Bună ziua", "Да, конечно"]) == "ru"
     assert language_of(["Да, конечно", "Vă rog, mulțumesc"]) == "ro"
     assert language_of(["Да", "ok"], "ro") == "ro", "too few letters: the default"
+
+
+async def test_each_call_gets_one_of_the_fillers(stack):
+    app, odoo, agent = stack
+    assert "filler" not in (await _call_variables(app, agent)), "older module: the agent's own filler"
+    odoo.fillers = ["Мм…", "Хм…", "Ага…"]
+    await app._check_odoo()
+    assert (await _call_variables(app, agent))["filler"] in odoo.fillers
+
+
+async def _call_variables(app, agent):
+    await _asterisk_call(app)
+    return agent.init["dynamic_variables"]
