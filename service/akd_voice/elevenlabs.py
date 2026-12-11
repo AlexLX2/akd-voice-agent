@@ -8,7 +8,8 @@ Protocol as implemented by the official SDK (elevenlabs.conversational_ai.conver
   event_id), "interruption" (interruption_event.event_id), "ping" (answer
   {"type": "pong", "event_id"}), "user_transcript", "agent_response",
   "client_tool_call" (answer {"type": "client_tool_result", "tool_call_id", "result", "is_error"}).
-The agent closes the socket when the conversation ends (end_call tool or timeout).
+The agent closes the socket when the conversation ends (end_call tool or timeout) with code 1000;
+another code (or a dropped socket) means the conversation broke off, e.g. "All LLMs have failed".
 """
 import asyncio
 import base64
@@ -57,6 +58,8 @@ class Conversation:
         self._last_interrupt_id = 0
         self._send_lock = asyncio.Lock()
         self._tool_tasks = set()
+        self.close_code = None
+        self.close_reason = ""
 
     async def signed_url(self):
         """Does not depend on the call: start it while the caller is looked up in Odoo."""
@@ -103,18 +106,31 @@ class Conversation:
 
     async def run(self):
         """Receive until the agent or the network closes the conversation."""
-        async for msg in self.ws:
-            if msg.type != aiohttp.WSMsgType.TEXT:
-                if msg.type in (aiohttp.WSMsgType.ERROR, aiohttp.WSMsgType.CLOSED):
-                    break
-                continue
-            try:
-                message = json.loads(msg.data)
-            except ValueError:
-                continue
-            await self._dispatch(message)
+        while True:
+            msg = await self.ws.receive()
+            if msg.type == aiohttp.WSMsgType.TEXT:
+                try:
+                    message = json.loads(msg.data)
+                except ValueError:
+                    continue
+                await self._dispatch(message)
+            elif msg.type == aiohttp.WSMsgType.CLOSE:
+                self.close_code, self.close_reason = msg.data, msg.extra or ""
+                break
+            elif msg.type == aiohttp.WSMsgType.ERROR:
+                self.close_reason = f"{type(msg.data).__name__}: {msg.data}"
+                break
+            elif msg.type in (aiohttp.WSMsgType.CLOSING, aiohttp.WSMsgType.CLOSED):
+                break
+        if self.close_code is None:
+            self.close_code = self.ws.close_code
         for task in list(self._tool_tasks):
             task.cancel()
+
+    @property
+    def failed(self):
+        """The agent broke the conversation off instead of ending it (any close but 1000)."""
+        return self.close_code != aiohttp.WSCloseCode.OK
 
     async def _dispatch(self, message):
         kind = message.get("type")
@@ -146,6 +162,8 @@ class Conversation:
             text = (message.get("agent_response_event") or {}).get("agent_response", "").strip()
             if text:
                 await self.handlers.on_agent_response(text)
+        elif kind == "error":
+            _logger.warning("conversation %s: error event %s", self.conversation_id, str(message)[:300])
         elif kind == "client_tool_call":
             call = message.get("client_tool_call") or {}
             task = asyncio.create_task(self._run_tool(call))

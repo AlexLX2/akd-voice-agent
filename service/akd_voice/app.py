@@ -15,6 +15,7 @@ from aiohttp import web
 from . import audiosocket as asock
 from .audio import load_ambience
 from .call import CallSession
+from .fallback import FallbackVoice
 from .odoo import Odoo, OdooError
 
 _logger = logging.getLogger(__name__)
@@ -60,6 +61,7 @@ class App:
         self.ambience = None  # scaled samples of AMBIENCE_WAV, shared by all calls
         self.timezone = None  # of the agent, from Odoo (akd_api_version); None: AGENT_TIMEZONE
         self.languages = set()  # languages of the agent, from Odoo: the only ones a call may start in
+        self.fallback = None  # apology played when the agent breaks a call off (FallbackVoice)
         self.active = 0
         self._slots = asyncio.Semaphore(settings.max_calls)
         self._servers = []
@@ -78,6 +80,9 @@ class App:
                              len(self.ambience) / 8000, self.settings.ambience_gain)
             except (OSError, ValueError, EOFError, wave.Error) as err:
                 _logger.error("ambience not loaded, calls go without it: %s", err)
+        if self.settings.agent_failure_fallback:
+            self.fallback = FallbackVoice(self.http, self.settings)
+            self._prepare = asyncio.create_task(self.fallback.prepare(), name="fallback-phrase")
         audio_server = await asyncio.start_server(self._on_audiosocket, self.settings.audiosocket_host,
                                                   self.settings.audiosocket_port)
         self._servers.append(audio_server)
@@ -112,6 +117,9 @@ class App:
             _logger.error("Odoo: no tools to pass on: update the module akd_voice_agent to 1.2 or later")
 
     async def stop(self):
+        prepare = getattr(self, "_prepare", None)
+        if prepare and not prepare.done():
+            prepare.cancel()
         for server in self._servers:
             server.close()
             await server.wait_closed()

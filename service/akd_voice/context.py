@@ -32,6 +32,7 @@ class CallContext:
     partner_name: str = ""
     lang: str = ""
     spoken_lang: str = ""  # language the number spoke in its last call with the agent ("ru"), from Odoo
+    start_lang: str = ""   # language the conversation was started in (override), "" for the agent's own
     salesperson_name: str = ""
     pbx_call_id: int = 0      # akd.pbx.call record, when known
     purpose: str = ""

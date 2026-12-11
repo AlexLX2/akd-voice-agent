@@ -68,6 +68,11 @@ class Settings:
     # loudness of the ambience: 0.05 is about -26 dB under full scale
     ambience_gain: float = 0.05
 
+    # when the agent breaks off a call with an error: an apology in the caller's language (texts per
+    # language, empty: the default ones) and a call-back task in Odoo
+    agent_failure_fallback: bool = True
+    fallback_texts: dict = field(default_factory=dict)
+
     log_level: str = "INFO"
     extra: dict = field(default_factory=dict)
 
@@ -102,5 +107,7 @@ class Settings:
             prefetch_invoices=_bool("PREFETCH_INVOICES", True),
             ambience_wav=_env("AMBIENCE_WAV", "") or "",
             ambience_gain=float(_env("AMBIENCE_GAIN", "0.05")),
+            agent_failure_fallback=_bool("AGENT_FAILURE_FALLBACK", True),
+            fallback_texts={"ro": _env("FALLBACK_TEXT_RO", "") or "", "ru": _env("FALLBACK_TEXT_RU", "") or ""},
             log_level=_env("LOG_LEVEL", "INFO"),
         )

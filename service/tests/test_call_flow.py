@@ -87,11 +87,27 @@ class FakeAgent:
         self.tool_results = {}
         self.pong = False
         self.signed_url_query = None
+        self.fail = False  # break the conversation off like "All LLMs have failed"
+        self.down = False  # signed URL refused: ElevenLabs agents unreachable
+        self.tts = []      # text-to-speech requests (the apology)
+
+    async def agent(self, request):
+        assert request.headers["xi-api-key"] == "el-key"
+        return web.json_response({"conversation_config": {
+            "agent": {"language": "ro"}, "tts": {"voice_id": "voice_ro"},
+            "language_presets": {"ru": {"overrides": {"tts": {"voice_id": "voice_ru"}}}}}})
+
+    async def speech(self, request):
+        body = await request.json()
+        self.tts.append((request.match_info["voice"], request.query["output_format"], body))
+        return web.Response(body=b"\x01\x00" * 8000)  # 1 s at 8 kHz
 
     async def signed_url(self, request):
         assert request.headers["xi-api-key"] == "el-key"
         assert request.query["agent_id"] == "agent_1"
         self.signed_url_query = dict(request.query)
+        if self.down:
+            return web.json_response({"detail": "unavailable"}, status=503)
         return web.json_response({"signed_url": f"ws://{request.host}/ws"})
 
     async def ws(self, request):
@@ -116,6 +132,11 @@ class FakeAgent:
                     return
         await asyncio.wait_for(collect(lambda: self.user_audio >= 16000 and self.pong), 5)
         await ws.send_json({"type": "user_transcript", "user_transcription_event": {"user_transcript": "Bună ziua"}})
+        if self.fail:
+            await ws.send_json({"type": "agent_response",
+                                "agent_response_event": {"agent_response": "Здравствуйте, чем могу помочь?"}})
+            await ws.close(code=1011, message=b"All LLMs have failed")
+            return ws
         greeting = b"\x10\x00" * 16000 * 1  # 1 s at 16 kHz
         await ws.send_json({"type": "audio", "audio_event": {"audio_base_64": base64.b64encode(greeting).decode(),
                                                              "event_id": 2}})
@@ -146,6 +167,8 @@ async def stack():
     fake.router.add_post("/json/2/{model}/{method}", odoo.handle)
     fake.router.add_get("/v1/convai/conversation/get-signed-url", agent.signed_url)
     fake.router.add_get("/ws", agent.ws)
+    fake.router.add_get("/v1/convai/agents/{agent_id}", agent.agent)
+    fake.router.add_post("/v1/text-to-speech/{voice}", agent.speech)
     runner = web.AppRunner(fake)
     await runner.setup()
     fake_port = _free_port()
@@ -158,6 +181,7 @@ async def stack():
     )
     app = App(settings)
     await app.start()
+    await app._prepare  # the apology is synthesized at start
     yield app, odoo, agent
     await app.stop()
     await runner.cleanup()
@@ -367,3 +391,46 @@ async def test_unknown_number_gets_its_last_language_from_odoo(stack):
     await app.odoo.api_version()
     await _asterisk_call(app, caller="37360000000")
     assert odoo.actions_called("akd_caller_language")[0]["phone"].endswith("60000000")
+
+
+async def test_normal_end_plays_no_apology(stack):
+    app, odoo, agent = stack
+    await _asterisk_call(app)
+    assert [tts[0] for tts in agent.tts] == ["voice_ro", "voice_ru"], "made once at start, voice per language"
+    assert agent.tts[1][1] == "pcm_8000" and agent.tts[1][2]["language_code"] == "ru"
+    await asyncio.sleep(0.2)
+    assert not [t for t in odoo.actions_called("akd_create_task") if "сбоя" in t["title"]], "closed with 1000"
+
+
+async def test_agent_failure_apologises_and_asks_for_a_call_back(stack):
+    """07.12.2026 16:24: "All LLMs have failed" - the caller got three fillers and a hang-up."""
+    app, odoo, agent = stack
+    agent.fail = True
+    received = await _asterisk_call(app)
+    assert received["hangup"]
+    assert received["audio"] >= 15000, "the apology (1 s) reached the caller"
+    await asyncio.sleep(0.2)
+    task, = odoo.actions_called("akd_create_task")
+    assert task["kind"] == "callback" and "сбоя" in task["title"]
+    assert "1011 All LLMs have failed" in task["details"] and "Язык разговора: ru" in task["details"], \
+        "the language the agent last spoke, not the start language"
+    assert task["pbx_call_id"] == 55 and task["partner_id"] == 7
+    lines = odoo.actions_called("akd_log_transcript")[0]["lines"]
+    assert lines[-1] == {"who": "agent", "text": "Извините, техническая неполадка. Мы вам перезвоним в ближайшее "
+                                                 "время. До свидания!"}
+
+
+async def test_agent_unreachable_apologises_in_the_callers_language(stack):
+    app, odoo, agent = stack
+    agent.down = True
+    received = await _asterisk_call(app)
+    assert received["hangup"] and received["audio"] >= 15000
+    task, = odoo.actions_called("akd_create_task")
+    assert "signed URL: HTTP 503" in task["details"] and "Язык разговора: ro" in task["details"]
+
+
+def test_language_of_the_conversation():
+    from akd_voice.fallback import language_of
+    assert language_of(["Bună ziua", "Да, конечно"]) == "ru"
+    assert language_of(["Да, конечно", "Vă rog, mulțumesc"]) == "ro"
+    assert language_of(["Да", "ok"], "ro") == "ro", "too few letters: the default"

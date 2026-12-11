@@ -6,6 +6,7 @@ from . import audiosocket as asock
 from .audio import AmbienceLoop, Converter
 from .context import CallContext, resolve
 from .elevenlabs import Conversation, Handlers
+from .fallback import language_of
 from .latency import LatencyMeter
 from .odoo import OdooError
 from .tools import Tools, prefetch_invoices
@@ -68,7 +69,11 @@ class CallSession(Handlers):
                 if task and not task.done():
                     task.cancel()
             await self.conversation.close()
+            self.pacer.start()
+            await self._agent_failed(f"agent not reachable: {err}")
+            await self.pacer.wait_drained(timeout=15)
             await self._hangup()
+            await self.pacer.close()
             return await self._close_socket()
 
         self.pacer.start()
@@ -78,6 +83,11 @@ class CallSession(Handlers):
                                            return_when=asyncio.FIRST_COMPLETED)
         if receive in done:
             # the agent ended the conversation: let the last phrase play, then hang up
+            conversation = self.conversation
+            self.log(logging.INFO, "agent closed the conversation: code %s %s", conversation.close_code,
+                     conversation.close_reason)
+            if conversation.failed:
+                await self._agent_failed(f"code {conversation.close_code} {conversation.close_reason}".strip())
             await self.pacer.wait_drained(timeout=15)
             await self._hangup()
         elif not done:
@@ -95,6 +105,41 @@ class CallSession(Handlers):
                  f"median {summary['median_ms']} ms, max {summary['max_ms']} ms over {summary['turns']} turns"
                  if summary else "not measured")
 
+    async def _agent_failed(self, reason):
+        """The agent broke the call off: say sorry in the language of the conversation and ask Odoo
+        for a call back, at the same time; the caller is not left with silence and nobody to call."""
+        fallback = getattr(self.app, "fallback", None)
+        if fallback is None:
+            return
+        said = [text for who, text in self.ctx.transcript if who == "agent"]
+        heard = [text for who, text in self.ctx.transcript if who == "user"]
+        known = [code for code in self.ctx.language_codes() if code in (getattr(self.app, "languages", None) or ())]
+        lang = (language_of(said) or language_of(heard) or self.ctx.start_lang or (known[0] if known else "")
+                or fallback.language)
+        self.log(logging.WARNING, "agent failed (%s): apology in %s, call back asked from Odoo", reason, lang)
+        audio, _task = await asyncio.gather(fallback.audio_for(lang), self._ask_call_back(reason, lang))
+        if audio:
+            self.pacer.clear()
+            self.pacer.feed(audio)
+            self.ctx.transcript.append(("agent", fallback.text(lang)))
+
+    async def _ask_call_back(self, reason, lang):
+        odoo = self.app.odoo
+        if odoo is None:
+            return
+        conversation = getattr(self.conversation, "conversation_id", None) or "-"
+        details = (f"Голосовой агент прервал разговор из-за сбоя ({reason}); клиенту сказано, что мы перезвоним. "
+                   f"Язык разговора: {lang}. Разговор ElevenLabs: {conversation}.")
+        try:
+            answer = await odoo.action("akd_create_task", title="Перезвонить: звонок прервался из-за сбоя",
+                                       details=details, kind="callback", **self.ctx.odoo_refs())
+        except OdooError as err:
+            self.log(logging.ERROR, "call back not asked from Odoo: %s", err)
+            return
+        self.ctx.remember_call(answer)
+        if not answer.get("ok"):
+            self.log(logging.ERROR, "call back refused by Odoo: %s", answer.get("message") or answer.get("error"))
+
     def _overrides(self):
         """Start in the customer's language, only if the agent speaks it: the language the number spoke
         in its last call (Odoo remembers it), else the language of the Odoo contact.
@@ -107,6 +152,7 @@ class CallSession(Handlers):
         languages = getattr(self.app, "languages", None) or set()
         for lang in codes:
             if lang in languages:
+                self.ctx.start_lang = lang
                 if lang == self.ctx.spoken_lang:
                     self.log(logging.INFO, "starts in %s: the language of the last call from this number", lang)
                 return {"agent": {"language": lang}}
